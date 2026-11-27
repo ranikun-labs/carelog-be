@@ -28,16 +28,23 @@ class AtomicSavePostgresIntegrationTest {
     @Autowired TransactionTemplate tx;
     UUID org, event, actor;
     AtomicBoolean authorized;
-    OffsetDateTime revision;
+    long revision;
 
     @BeforeEach void setup() {
-        jdbc.execute("CREATE TABLE IF NOT EXISTS synthetic_save_intents (actor uuid NOT NULL, intent uuid NOT NULL, event uuid NOT NULL, expected timestamptz NOT NULL, addition text NOT NULL, PRIMARY KEY(actor,intent))");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS synthetic_save_intents (actor uuid NOT NULL, intent uuid NOT NULL, event uuid NOT NULL, expected bigint NOT NULL, addition text NOT NULL, PRIMARY KEY(actor,intent))");
+        jdbc.execute("CREATE TABLE IF NOT EXISTS synthetic_event_versions (event uuid PRIMARY KEY, version bigint NOT NULL)");
+        jdbc.execute("CREATE OR REPLACE FUNCTION synthetic_increment_event_version() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE synthetic_event_versions SET version=version+1 WHERE event=NEW.public_id; RETURN NEW; END $$");
+        jdbc.execute("DROP TRIGGER IF EXISTS synthetic_event_version ON customer_events");
+        jdbc.execute("CREATE TRIGGER synthetic_event_version AFTER UPDATE ON customer_events FOR EACH ROW EXECUTE FUNCTION synthetic_increment_event_version()");
         org=UUID.randomUUID(); actor=UUID.randomUUID(); authorized=new AtomicBoolean(true);
         User user=User.builder().name("합성 고객").role(UserRole.CUSTOMER).build(); user.assignOrganization(org); users.saveAndFlush(user);
         CustomerEvent e=CustomerEvent.createPlanned(user, OffsetDateTime.parse("2026-12-01T10:00:00Z"), "상담", "기존 메모"); e.assignOrganization(org); events.saveAndFlush(e); event=e.getPublicId();
-        revision=events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getUpdatedAt();
+        jdbc.update("INSERT INTO synthetic_event_versions(event,version) VALUES (?,0)",event); revision=0;
     }
-    String save(UUID intent, UUID target, OffsetDateTime expected, String addition) {
+    String save(UUID intent, UUID target, long expected, String addition) {
+        return save(intent, target, expected, addition, false);
+    }
+    String save(UUID intent, UUID target, long expected, String addition, boolean abort) {
         if (!authorized.get()) return "UNAVAILABLE";
         return tx.execute(status -> {
             // actor/intent를 먼저 직렬화하여 다른 Event를 대상으로 한 동시 재사용도 충돌시킨다.
@@ -45,18 +52,20 @@ class AtomicSavePostgresIntegrationTest {
             if (!authorized.get()) return "UNAVAILABLE";
             var e=events.findByOrganizationIdAndPublicIdForUpdate(org,target);
             if (e.isEmpty() || e.get().getStatus()!=CustomerEventStatus.PLANNED) return "UNAVAILABLE";
-            var prior=jdbc.query("SELECT event, expected, addition FROM synthetic_save_intents WHERE actor=? AND intent=?", (rs,n) -> new Prior(rs.getObject(1,UUID.class),rs.getObject(2,OffsetDateTime.class),rs.getString(3)), actor,intent);
+            var prior=jdbc.query("SELECT event, expected, addition FROM synthetic_save_intents WHERE actor=? AND intent=?", (rs,n) -> new Prior(rs.getObject(1,UUID.class),rs.getLong(2),rs.getString(3)), actor,intent);
             if (!prior.isEmpty()) return prior.get(0).equals(new Prior(target,expected,addition)) ? "REPLAYED" : "CONFLICT";
-            if (!expected.isEqual(e.get().getUpdatedAt())) return "CONFLICT";
+            Long currentVersion=jdbc.queryForObject("SELECT version FROM synthetic_event_versions WHERE event=?",Long.class,target);
+            if (currentVersion == null || expected != currentVersion) return "CONFLICT";
             e.get().updateNote(e.get().getNote()+"\n"+addition); events.saveAndFlush(e.get());
             jdbc.update("INSERT INTO synthetic_save_intents(actor,intent,event,expected,addition) VALUES (?,?,?,?,?)",actor,intent,target,expected,addition);
+            if (abort) throw new IllegalStateException("synthetic transaction failure");
             return "APPLIED";
         });
     }
-    record Prior(UUID event, OffsetDateTime expected, String addition) {}
+    record Prior(UUID event, long expected, String addition) {}
     @Test void staleReplayAndAuthorization() {
         UUID id=UUID.randomUUID();
-        assertEquals("CONFLICT", save(id,event,revision.minusDays(1),"추가"));
+        assertEquals("CONFLICT", save(id,event,revision+1,"추가"));
         assertEquals("APPLIED", save(id,event,revision,"추가"));
         assertEquals("REPLAYED", save(id,event,revision,"추가"));
         assertEquals("CONFLICT", save(id,event,revision,"다른 내용"));
@@ -70,6 +79,20 @@ class AtomicSavePostgresIntegrationTest {
         });
         assertEquals("CONFLICT", save(UUID.randomUUID(),event,revision,"추가"));
         assertEquals("다른 사용자의 메모",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
+    }
+    @Test void failureRollsBackEventIntentAndVersionTogether() {
+        UUID id=UUID.randomUUID();
+        assertThrows(IllegalStateException.class, () -> save(id,event,revision,"추가",true));
+        assertEquals("기존 메모", events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
+        assertEquals(0L,jdbc.queryForObject("SELECT version FROM synthetic_event_versions WHERE event=?",Long.class,event));
+        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM synthetic_save_intents WHERE actor=? AND intent=?",Integer.class,actor,id));
+        assertEquals("APPLIED",save(id,event,revision,"추가"));
+    }
+    @Test void versionDoesNotReturnToOriginalAfterChangesAreReverted() {
+        tx.executeWithoutResult(status -> { CustomerEvent e=events.findByOrganizationIdAndPublicIdForUpdate(org,event).orElseThrow(); e.updateNote("임시 변경"); events.saveAndFlush(e); });
+        tx.executeWithoutResult(status -> { CustomerEvent e=events.findByOrganizationIdAndPublicIdForUpdate(org,event).orElseThrow(); e.updateNote("기존 메모"); events.saveAndFlush(e); });
+        assertEquals(2L,jdbc.queryForObject("SELECT version FROM synthetic_event_versions WHERE event=?",Long.class,event));
+        assertEquals("CONFLICT",save(UUID.randomUUID(),event,revision,"추가"));
     }
     @Test void concurrentSameIntentCommitsOneAppend() throws Exception {
         UUID id=UUID.randomUUID(); ExecutorService pool=Executors.newFixedThreadPool(2); CountDownLatch start=new CountDownLatch(1);
