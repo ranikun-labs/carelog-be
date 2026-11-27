@@ -4,6 +4,12 @@ import carelog.carelog.CarelogApplication;
 import carelog.carelog.PostgreSqlTestContainerConfiguration;
 import carelog.carelog.customerevent.domain.*;
 import carelog.carelog.user.domain.*;
+import carelog.carelog.relation.domain.*;
+import carelog.carelog.auth.app.GatewayUserDetails;
+import carelog.carelog.auth.app.UserPrincipal;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -24,9 +30,11 @@ import static org.junit.jupiter.api.Assertions.*;
 class AtomicSavePostgresIntegrationTest {
     @Autowired CustomerEventRepository events;
     @Autowired UserRepository users;
+    @Autowired RelationRepository relations;
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate tx;
-    UUID org, event, actor;
+    UUID org, event, actor, customerId;
+    User manager; Relation relation; Authentication authentication;
     AtomicBoolean authorized;
     long revision;
 
@@ -37,7 +45,11 @@ class AtomicSavePostgresIntegrationTest {
         jdbc.execute("DROP TRIGGER IF EXISTS synthetic_event_version ON customer_events");
         jdbc.execute("CREATE TRIGGER synthetic_event_version AFTER UPDATE ON customer_events FOR EACH ROW EXECUTE FUNCTION synthetic_increment_event_version()");
         org=UUID.randomUUID(); actor=UUID.randomUUID(); authorized=new AtomicBoolean(true);
-        User user=User.builder().name("합성 고객").role(UserRole.CUSTOMER).build(); user.assignOrganization(org); users.saveAndFlush(user);
+        User user=User.builder().name("합성 고객").role(UserRole.CUSTOMER).build(); user.assignOrganization(org); users.saveAndFlush(user); customerId=user.getPublicId();
+        UUID externalId=UUID.randomUUID(); actor=externalId; manager=User.externalManager(externalId, "synthetic-"+externalId, externalId+"@example.test", "합성 관리자", org); users.saveAndFlush(manager);
+        relation=Relation.create(manager,user); relation.assignOrganization(org); relations.saveAndFlush(relation);
+        UserPrincipal principal=new GatewayUserDetails(externalId,org,"MANAGER",manager.getPublicId());
+        authentication=UsernamePasswordAuthenticationToken.authenticated(principal,null,List.of(new SimpleGrantedAuthority("ROLE_MANAGER")));
         CustomerEvent e=CustomerEvent.createPlanned(user, OffsetDateTime.parse("2026-12-01T10:00:00Z"), "상담", "기존 메모"); e.assignOrganization(org); events.saveAndFlush(e); event=e.getPublicId();
         jdbc.update("INSERT INTO synthetic_event_versions(event,version) VALUES (?,0)",event); revision=0;
     }
@@ -60,6 +72,25 @@ class AtomicSavePostgresIntegrationTest {
             jdbc.update("INSERT INTO synthetic_save_intents(actor,intent,event,expected,addition) VALUES (?,?,?,?,?)",actor,intent,target,expected,addition);
             if (abort) throw new IllegalStateException("synthetic transaction failure");
             return "APPLIED";
+        });
+    }
+    // 테스트 전용 조합: 검증된 Spring 인증 객체와 실제 사용자/관계 저장소를 사용한다.
+    String saveWithRealRelation(Authentication auth, UUID requestedOrg, UUID customer, UUID intent, long expected, String addition) {
+        if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof UserPrincipal p)
+                || auth.getAuthorities().stream().noneMatch(a -> a.getAuthority().equals("ROLE_MANAGER"))
+                || !Objects.equals(p.getOrganizationId(),requestedOrg)) return "UNAVAILABLE";
+        return tx.execute(status -> {
+            var m=users.findByExternalAccountId(p.getAccountId());
+            if (m.isEmpty() || m.get().getRole()!=UserRole.MANAGER || !Objects.equals(m.get().getOrganizationId(),requestedOrg)
+                    || !Objects.equals(m.get().getPublicId(),p.getPublicId())) return "UNAVAILABLE";
+            var c=users.findByOrganizationIdAndRoleAndPublicId(requestedOrg,UserRole.CUSTOMER,customer);
+            if (c.isEmpty()) return "UNAVAILABLE";
+            var r=relations.findByManagerAndCustomerForUpdate(m.get(),c.get());
+            if (r.isEmpty() || r.get().getStatus()!=RelationStatus.ACTIVE || !Objects.equals(r.get().getOrganizationId(),requestedOrg)) return "UNAVAILABLE";
+            // 원본 Event가 요청 고객에 속하는지도 저장 전에 확인한다.
+            var selected=events.findByOrganizationIdAndPublicIdForUpdate(requestedOrg,event);
+            if (selected.isEmpty() || !Objects.equals(selected.get().getCustomer().getPublicId(),customer)) return "UNAVAILABLE";
+            return save(intent,event,expected,addition);
         });
     }
     String normalEdit(long expected, String replacement) {
@@ -105,6 +136,20 @@ class AtomicSavePostgresIntegrationTest {
         tx.executeWithoutResult(status -> { CustomerEvent e=events.findByOrganizationIdAndPublicIdForUpdate(org,event).orElseThrow(); e.updateNote("기존 메모"); events.saveAndFlush(e); });
         assertEquals(2L,jdbc.queryForObject("SELECT version FROM synthetic_event_versions WHERE event=?",Long.class,event));
         assertEquals("CONFLICT",save(UUID.randomUUID(),event,revision,"추가"));
+    }
+    @Test void actualRelationGateAndAtomicSave() {
+        UUID id=UUID.randomUUID();
+        assertEquals("UNAVAILABLE",saveWithRealRelation(null,org,customerId,id,revision,"추가"));
+        assertEquals("UNAVAILABLE",saveWithRealRelation(authentication,UUID.randomUUID(),customerId,id,revision,"추가"));
+        assertEquals("UNAVAILABLE",saveWithRealRelation(authentication,org,UUID.randomUUID(),id,revision,"추가"));
+        assertEquals("CONFLICT",saveWithRealRelation(authentication,org,customerId,id,revision+1,"추가"));
+        assertEquals("APPLIED",saveWithRealRelation(authentication,org,customerId,id,revision,"추가"));
+        assertEquals("REPLAYED",saveWithRealRelation(authentication,org,customerId,id,revision,"추가"));
+        assertEquals("CONFLICT",saveWithRealRelation(authentication,org,customerId,id,revision,"다른 추가"));
+        assertEquals("기존 메모\n추가",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
+        tx.executeWithoutResult(status -> { Relation r=relations.findById(relation.getId()).orElseThrow(); r.updateStatus(RelationStatus.TERMINATED); relations.saveAndFlush(r); });
+        assertEquals("UNAVAILABLE",saveWithRealRelation(authentication,org,customerId,id,revision,"추가"));
+        assertEquals("기존 메모\n추가",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
     }
     @Test void staleNormalEditCannotOverwriteEarlierAiAppend() {
         long oldRevision=revision;
