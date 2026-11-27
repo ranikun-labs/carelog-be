@@ -167,27 +167,34 @@ class AtomicSavePostgresIntegrationTest {
     @Test void localBrowserSyntheticSuccessDeniedAndStale() throws Exception {
         // loopback에만 노출되는 테스트 전용 화면. 생성된 자격은 합성 테스트 객체다.
         var server=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
-        AtomicBoolean denyPrepare=new AtomicBoolean(false); AtomicBoolean denySave=new AtomicBoolean(false); java.util.concurrent.atomic.AtomicReference<Long> boundRevision=new java.util.concurrent.atomic.AtomicReference<>();
+        AtomicBoolean denyPrepare=new AtomicBoolean(false); AtomicBoolean denySave=new AtomicBoolean(false); java.util.concurrent.atomic.AtomicReference<Long> boundRevision=new java.util.concurrent.atomic.AtomicReference<>(); java.util.concurrent.atomic.AtomicReference<UUID> boundToken=new java.util.concurrent.atomic.AtomicReference<>(); UUID browserSession=UUID.randomUUID();
         server.createContext("/", exchange -> {
             String path=exchange.getRequestURI().getPath(); String body; String type;
             type="text/plain; charset=utf-8";
             int statusCode=200;
             if (path.equals("/prepare")) {
-                Prepared prepared=prepareWithRealRelation(denyPrepare.get() ? null : authentication);
-                if (prepared==null) { boundRevision.set(null); statusCode=403; body="UNAVAILABLE"; }
-                else { boundRevision.set(prepared.revision()); body=prepared.text(); }
-            } else if (path.equals("/deny-next")) { denyPrepare.set(true); boundRevision.set(null); body="OK"; }
+                try {
+                    String payload=json.writeValueAsString(Map.of("customerId",customerId,"sessionId",browserSession));
+                    var result=mvc.perform(post("/customer-events/"+event+"/synthetic-prepare")
+                        .header("X-Gateway-Secret","test-gateway-internal-secret").header("X-User-Id",actor)
+                        .header("X-Organization-Id",denyPrepare.get()?UUID.randomUUID():org).header("X-Role","MANAGER").header("X-Public-Id",manager.getPublicId())
+                        .contentType(MediaType.APPLICATION_JSON).content(payload)).andReturn();
+                    statusCode=result.getResponse().getStatus();
+                    if(statusCode==200) { var data=json.readTree(result.getResponse().getContentAsString()).get("data"); boundRevision.set(data.get("revision").asLong()); boundToken.set(UUID.fromString(data.get("token").asText())); body=data.get("summary").asText(); }
+                    else { boundRevision.set(null); boundToken.set(null); body="UNAVAILABLE"; }
+                } catch(Exception e) { throw new java.io.IOException(e); }
+            } else if (path.equals("/deny-next")) { denyPrepare.set(true); boundRevision.set(null); boundToken.set(null); body="OK"; }
             else if (path.equals("/allow")) { denyPrepare.set(false); body="OK"; }
             else if (path.equals("/deny-save")) { denySave.set(true); body="OK"; }
             else if (path.equals("/note-check")) { body=events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote(); }
             else if (path.equals("/advance")) {
                 CustomerEventUpdateRequest edit=new CustomerEventUpdateRequest(); edit.setExpectedRevision(boundRevision.get()); edit.setNote("다른 사용자의 최신 메모"); normal.update(org,event,edit); body="OK";
             } else if (path.equals("/save")) {
-                Long expected=boundRevision.getAndSet(null);
-                if(expected==null) { statusCode=403; body="UNAVAILABLE"; }
+                Long expected=boundRevision.getAndSet(null); UUID token=boundToken.getAndSet(null);
+                if(expected==null || token==null) { statusCode=403; body="UNAVAILABLE"; }
                 else {
                     String addition=new String(exchange.getRequestBody().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
-                    String payload=json.writeValueAsString(Map.of("customerId",customerId,"intentId",UUID.randomUUID(),"expectedRevision",expected,"addition",addition));
+                    String payload=json.writeValueAsString(Map.of("customerId",customerId,"intentId",UUID.randomUUID(),"expectedRevision",expected,"addition",addition,"sessionId",browserSession,"token",token));
                     try {
                         var result=mvc.perform(post("/customer-events/"+event+"/ai-memo-append")
                             .header("X-Gateway-Secret","test-gateway-internal-secret").header("X-User-Id",actor)
