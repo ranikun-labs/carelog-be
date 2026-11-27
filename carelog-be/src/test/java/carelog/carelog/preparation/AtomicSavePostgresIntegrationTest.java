@@ -62,6 +62,18 @@ class AtomicSavePostgresIntegrationTest {
             return "APPLIED";
         });
     }
+    String normalEdit(long expected, String replacement) {
+        if (!authorized.get()) return "UNAVAILABLE";
+        return tx.execute(status -> {
+            if (!authorized.get()) return "UNAVAILABLE";
+            var e=events.findByOrganizationIdAndPublicIdForUpdate(org,event);
+            if (e.isEmpty()) return "UNAVAILABLE";
+            Long current=jdbc.queryForObject("SELECT version FROM synthetic_event_versions WHERE event=?",Long.class,event);
+            if (current == null || current != expected) return "CONFLICT";
+            e.get().updateNote(replacement); events.saveAndFlush(e.get());
+            return "APPLIED";
+        });
+    }
     record Prior(UUID event, long expected, String addition) {}
     @Test void staleReplayAndAuthorization() {
         UUID id=UUID.randomUUID();
@@ -93,6 +105,20 @@ class AtomicSavePostgresIntegrationTest {
         tx.executeWithoutResult(status -> { CustomerEvent e=events.findByOrganizationIdAndPublicIdForUpdate(org,event).orElseThrow(); e.updateNote("기존 메모"); events.saveAndFlush(e); });
         assertEquals(2L,jdbc.queryForObject("SELECT version FROM synthetic_event_versions WHERE event=?",Long.class,event));
         assertEquals("CONFLICT",save(UUID.randomUUID(),event,revision,"추가"));
+    }
+    @Test void staleNormalEditCannotOverwriteEarlierAiAppend() {
+        long oldRevision=revision;
+        assertEquals("APPLIED",save(UUID.randomUUID(),event,oldRevision,"AI 확인 문구"));
+        assertEquals("CONFLICT",normalEdit(oldRevision,"늦은 일반 편집"));
+        assertEquals("기존 메모\nAI 확인 문구",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
+        assertEquals(1L,jdbc.queryForObject("SELECT version FROM synthetic_event_versions WHERE event=?",Long.class,event));
+    }
+    @Test void staleAiAppendCannotOverwriteEarlierNormalEdit() {
+        long oldRevision=revision;
+        assertEquals("APPLIED",normalEdit(oldRevision,"먼저 저장된 일반 편집"));
+        assertEquals("CONFLICT",save(UUID.randomUUID(),event,oldRevision,"늦은 AI 확인 문구"));
+        assertEquals("먼저 저장된 일반 편집",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
+        assertEquals(1L,jdbc.queryForObject("SELECT version FROM synthetic_event_versions WHERE event=?",Long.class,event));
     }
     @Test void concurrentSameIntentCommitsOneAppend() throws Exception {
         UUID id=UUID.randomUUID(); ExecutorService pool=Executors.newFixedThreadPool(2); CountDownLatch start=new CountDownLatch(1);
