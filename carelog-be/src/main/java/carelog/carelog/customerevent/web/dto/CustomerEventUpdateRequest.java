@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonSetter;
 
 public class CustomerEventUpdateRequest {
 
+    private Long expectedRevision;
     private boolean descriptorPresent;
     private String descriptor;
     private boolean notePresent;
@@ -12,6 +13,11 @@ public class CustomerEventUpdateRequest {
     private String scheduledAt;
     private boolean occurredAtPresent;
     private String occurredAt;
+
+    @JsonSetter("expectedRevision")
+    public void setExpectedRevision(Long expectedRevision) { this.expectedRevision = expectedRevision; }
+
+    public Long expectedRevision() { return expectedRevision; }
 
     @JsonSetter("descriptor")
     public void setDescriptor(String descriptor) {

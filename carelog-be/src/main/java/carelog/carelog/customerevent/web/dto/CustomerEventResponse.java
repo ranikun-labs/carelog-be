@@ -15,7 +15,8 @@ public record CustomerEventResponse(
         OffsetDateTime scheduledAt,
         OffsetDateTime occurredAt,
         String descriptor,
-        String note
+        String note,
+        long revision
 ) {
     public static CustomerEventResponse from(CustomerEvent event) {
         return new CustomerEventResponse(
@@ -25,6 +26,7 @@ public record CustomerEventResponse(
                 event.getScheduledAt(),
                 event.getOccurredAt(),
                 event.getDescriptor(),
-                event.getNote());
+                event.getNote(),
+                event.getRevision());
     }
 }

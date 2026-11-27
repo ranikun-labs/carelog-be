@@ -116,6 +116,9 @@ public class CustomerEventServiceImpl implements CustomerEventService {
             event.updateDescriptor(request.descriptor());
         }
         if (request.notePresent()) {
+            if (request.expectedRevision() == null || request.expectedRevision() != event.getRevision()) {
+                throw new CustomException(ExceptionStatus.CUSTOMER_EVENT_REVISION_CONFLICT);
+            }
             event.updateNote(request.note());
         }
         if (request.scheduledAtPresent()) {
@@ -124,6 +127,7 @@ public class CustomerEventServiceImpl implements CustomerEventService {
         if (request.occurredAtPresent()) {
             event.updateOccurredAt(parseRequiredTime(request.occurredAt()));
         }
+        customerEventRepository.flush();
         return CustomerEventResponse.from(event);
     }
 
@@ -132,6 +136,7 @@ public class CustomerEventServiceImpl implements CustomerEventService {
     public CustomerEventResponse occur(UUID organizationId, UUID eventId, OffsetDateTime occurredAt) {
         CustomerEvent event = findEventForUpdate(organizationId, eventId);
         event.occur(occurredAt);
+        customerEventRepository.flush();
         return CustomerEventResponse.from(event);
     }
 
@@ -140,6 +145,7 @@ public class CustomerEventServiceImpl implements CustomerEventService {
     public CustomerEventResponse cancel(UUID organizationId, UUID eventId) {
         CustomerEvent event = findEventForUpdate(organizationId, eventId);
         event.cancel();
+        customerEventRepository.flush();
         return CustomerEventResponse.from(event);
     }
 

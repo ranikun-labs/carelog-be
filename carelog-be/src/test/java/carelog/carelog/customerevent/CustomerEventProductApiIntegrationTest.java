@@ -145,10 +145,13 @@ class CustomerEventProductApiIntegrationTest {
                 .andExpect(jsonPath("$.data.note").value("초기 메모"));
         assertEventRow(eventPublicId, organizationA, customerA.getPublicId(), "PLANNED", "초기 메모");
 
+        mockMvc.perform(withManager(patch("/customer-events/" + eventId), organizationA)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"note\":\"누락\"}"))
+                .andExpect(status().isConflict());
         // PLANNED event reschedule은 API 응답뿐 아니라 독립 JDBC 조회에서도 확인한다.
         mockMvc.perform(withManager(patch("/customer-events/" + eventId), organizationA)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"scheduledAt\":\"2026-08-20T10:15:00+09:00\",\"note\":\"재예약 메모\"}"))
+                        .content("{\"scheduledAt\":\"2026-08-20T10:15:00+09:00\",\"note\":\"재예약 메모\",\"expectedRevision\":1}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.scheduledAt").value("2026-08-20T10:15:00+09:00"))
                 .andExpect(jsonPath("$.data.note").value("재예약 메모"));

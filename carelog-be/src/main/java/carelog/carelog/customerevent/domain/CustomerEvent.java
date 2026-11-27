@@ -15,6 +15,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -55,6 +56,10 @@ public class CustomerEvent extends TenantBaseEntity {
 
     @Column(name = "note", columnDefinition = "text")
     private String note;
+
+    @Version
+    @Column(name = "revision", nullable = false)
+    private long revision;
 
     private CustomerEvent(
             User customer,

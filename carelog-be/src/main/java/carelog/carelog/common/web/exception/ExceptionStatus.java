@@ -28,6 +28,7 @@ public enum ExceptionStatus {
         JOURNAL_TEMPLATE_NOT_FOUND(HttpStatus.NOT_FOUND, "일지 양식을 찾을 수 없습니다."),
 
         // 409 CONFLICT
+        CUSTOMER_EVENT_REVISION_CONFLICT(HttpStatus.CONFLICT, "이벤트가 변경되었습니다. 다시 확인해 주세요."),
         DUPLICATE_USER_ID(HttpStatus.CONFLICT, "이미 존재하는 사용자 ID입니다."),
         DUPLICATE_EMAIL(HttpStatus.CONFLICT, "이미 존재하는 이메일입니다."),
         RELATION_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 존재하는 관계입니다."),
