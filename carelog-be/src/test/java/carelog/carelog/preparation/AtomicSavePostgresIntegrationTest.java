@@ -14,6 +14,7 @@ import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.http.MediaType;
 import carelog.carelog.customerevent.app.CustomerEventService;
@@ -31,7 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 실제 Event 저장소와 테스트 전용 의도 테이블을 쓰는 합성 실험. 운영 인가/스키마가 아니다. */
-@SpringBootTest(classes = CarelogApplication.class, properties = "carelog.ai-memo.enabled=true")
+@SpringBootTest(classes = CarelogApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {"carelog.ai-memo.enabled=true", "server.address=127.0.0.1"})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import(PostgreSqlTestContainerConfiguration.class)
@@ -42,6 +43,7 @@ class AtomicSavePostgresIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate tx;
     @Autowired MockMvc mvc;
+    @LocalServerPort int springPort;
     @Autowired ObjectMapper json;
     @Autowired CustomerEventService normal;
     UUID org, event, actor, customerId;
@@ -164,6 +166,14 @@ class AtomicSavePostgresIntegrationTest {
         assertEquals(2L,jdbc.queryForObject("SELECT version FROM synthetic_event_versions WHERE event=?",Long.class,event));
         assertEquals("CONFLICT",save(UUID.randomUUID(),event,revision,"추가"));
     }
+    java.net.http.HttpResponse<String> callSpring(String path, String payload, UUID requestedOrg) throws Exception {
+        var request=java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:"+springPort+"/api/v1/customer-events/"+event+path))
+            .header("Content-Type","application/json").header("X-Gateway-Secret","test-gateway-internal-secret")
+            .header("X-User-Id",actor.toString()).header("X-Organization-Id",requestedOrg.toString())
+            .header("X-Role","MANAGER").header("X-Public-Id",manager.getPublicId().toString())
+            .POST(java.net.http.HttpRequest.BodyPublishers.ofString(payload)).build();
+        return java.net.http.HttpClient.newHttpClient().send(request,java.net.http.HttpResponse.BodyHandlers.ofString());
+    }
     @Test void localBrowserSyntheticSuccessDeniedAndStale() throws Exception {
         // loopback에만 노출되는 테스트 전용 화면. 생성된 자격은 합성 테스트 객체다.
         var server=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
@@ -175,12 +185,9 @@ class AtomicSavePostgresIntegrationTest {
             if (path.equals("/prepare")) {
                 try {
                     String payload=json.writeValueAsString(Map.of("customerId",customerId,"sessionId",browserSession));
-                    var result=mvc.perform(post("/customer-events/"+event+"/synthetic-prepare")
-                        .header("X-Gateway-Secret","test-gateway-internal-secret").header("X-User-Id",actor)
-                        .header("X-Organization-Id",denyPrepare.get()?UUID.randomUUID():org).header("X-Role","MANAGER").header("X-Public-Id",manager.getPublicId())
-                        .contentType(MediaType.APPLICATION_JSON).content(payload)).andReturn();
-                    statusCode=result.getResponse().getStatus();
-                    if(statusCode==200) { var data=json.readTree(result.getResponse().getContentAsString()).get("data"); boundRevision.set(data.get("revision").asLong()); boundToken.set(UUID.fromString(data.get("token").asText())); body=data.get("summary").asText(); }
+                    var result=callSpring("/synthetic-prepare",payload,denyPrepare.get()?UUID.randomUUID():org);
+                    statusCode=result.statusCode();
+                    if(statusCode==200) { var data=json.readTree(result.body()).get("data"); boundRevision.set(data.get("revision").asLong()); boundToken.set(UUID.fromString(data.get("token").asText())); body=data.get("summary").asText(); }
                     else { boundRevision.set(null); boundToken.set(null); body="UNAVAILABLE"; }
                 } catch(Exception e) { throw new java.io.IOException(e); }
             } else if (path.equals("/deny-next")) { denyPrepare.set(true); boundRevision.set(null); boundToken.set(null); body="OK"; }
@@ -196,11 +203,8 @@ class AtomicSavePostgresIntegrationTest {
                     String addition=new String(exchange.getRequestBody().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
                     String payload=json.writeValueAsString(Map.of("customerId",customerId,"intentId",UUID.randomUUID(),"expectedRevision",expected,"addition",addition,"sessionId",browserSession,"token",token));
                     try {
-                        var result=mvc.perform(post("/customer-events/"+event+"/ai-memo-append")
-                            .header("X-Gateway-Secret","test-gateway-internal-secret").header("X-User-Id",actor)
-                            .header("X-Organization-Id",denySave.getAndSet(false)?UUID.randomUUID():org).header("X-Role","MANAGER").header("X-Public-Id",manager.getPublicId())
-                            .contentType(MediaType.APPLICATION_JSON).content(payload)).andReturn();
-                        statusCode=result.getResponse().getStatus(); body=statusCode==200?"APPLIED":statusCode==409?"CONFLICT":"UNAVAILABLE";
+                        var result=callSpring("/ai-memo-append",payload,denySave.getAndSet(false)?UUID.randomUUID():org);
+                        statusCode=result.statusCode(); body=statusCode==200?"APPLIED":statusCode==409?"CONFLICT":"UNAVAILABLE";
                     } catch(Exception e) { throw new java.io.IOException(e); }
                 }
             } else { statusCode=404; body="NOT_FOUND"; }
