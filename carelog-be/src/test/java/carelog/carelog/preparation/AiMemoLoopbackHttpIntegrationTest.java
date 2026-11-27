@@ -39,6 +39,10 @@ class AiMemoLoopbackHttpIntegrationTest {
         var data=json.readTree(Objects.requireNonNull(prepared.getBody())).get("data"); assertEquals("방문 목적: 합성 상담",data.get("summary").asText());
         Map<String,Object> append=Map.of("customerId",c.getPublicId(),"sessionId",session,"token",data.get("token").asText(),"expectedRevision",data.get("revision").asLong(),"intentId",intent,"addition","확인 내용");
         assertEquals(HttpStatus.FORBIDDEN,http.postForEntity(root+"/ai-memo-append",new HttpEntity<>(append,wrong),String.class).getStatusCode());
+        Map<String,Object> forged=new HashMap<>(append); forged.put("token",UUID.randomUUID());
+        assertEquals(HttpStatus.FORBIDDEN,http.postForEntity(root+"/ai-memo-append",new HttpEntity<>(forged,h),String.class).getStatusCode());
+        Map<String,Object> otherSession=new HashMap<>(append); otherSession.put("sessionId",UUID.randomUUID());
+        assertEquals(HttpStatus.FORBIDDEN,http.postForEntity(root+"/ai-memo-append",new HttpEntity<>(otherSession,h),String.class).getStatusCode());
         assertEquals("기존 메모",events.findByOrganizationIdAndPublicId(org,e.getPublicId()).orElseThrow().getNote());
         assertEquals(HttpStatus.OK,http.postForEntity(root+"/ai-memo-append",new HttpEntity<>(append,h),String.class).getStatusCode());
         assertEquals(HttpStatus.OK,http.postForEntity(root+"/ai-memo-append",new HttpEntity<>(append,h),String.class).getStatusCode());
