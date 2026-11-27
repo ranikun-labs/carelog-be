@@ -45,9 +45,10 @@ final class SyntheticPreparation {
             final long ticket;
             final Snapshot before;
             synchronized (this) {
+                if (!active || scope == null || !scope.equals(selected)) return Optional.empty();
                 generation++; ticket = generation; source = null; latest = null;
-                if (!active || !scope.equals(selected)) return Optional.empty();
                 try { before = checked(scope); } catch (RuntimeException e) { return Optional.empty(); }
+                if (!GOOD.equals(before)) return Optional.empty();
             }
             final Briefing result;
             try { result = generator.generate(before); } catch (RuntimeException e) { return Optional.empty(); }

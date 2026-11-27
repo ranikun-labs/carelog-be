@@ -27,6 +27,23 @@ class SyntheticPreparationTest {
         }
         assertTrue(s.prepare(new Scope("W1", "C1", "E2")).isEmpty()); assertEquals(0, calls.get());
     }
+    @Test void mixedUnapprovedHistoryNeverReachesGenerator() {
+        Fixture f = new Fixture(); AtomicInteger calls = new AtomicInteger();
+        f.value = new Snapshot(SCOPE, true, true, EVENT, List.of(HISTORY, new Source("H2.note", "v1", "excluded")));
+        Session s = new Session(f, x -> { calls.incrementAndGet(); return EXPECTED; }); s.select(SCOPE);
+        assertTrue(s.prepare(SCOPE).isEmpty()); assertEquals(0, calls.get()); assertTrue(s.reopen().isEmpty());
+    }
+    @Test void delayedDifferentSelectionDoesNotInvalidateResultOrInflightRequest() throws Exception {
+        Fixture f = new Fixture(); CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        Session s = new Session(f, x -> { entered.countDown(); try { release.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException(e); } return EXPECTED; });
+        s.select(SCOPE); ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<Optional<Briefing>> pending = pool.submit(() -> s.prepare(SCOPE)); assertTrue(entered.await(5, TimeUnit.SECONDS));
+            int reads = f.reads; assertTrue(s.prepare(new Scope("W1", "C1", "E2")).isEmpty()); assertEquals(reads, f.reads);
+            release.countDown(); assertEquals(Optional.of(EXPECTED), pending.get(5, TimeUnit.SECONDS));
+            assertTrue(s.prepare(new Scope("W1", "C1", "E2")).isEmpty()); assertEquals(Optional.of(EXPECTED), s.reopen());
+        } finally { release.countDown(); pool.shutdownNow(); }
+    }
     @Test void rejectsAlteredClaimsAndEvidence() {
         for (Briefing bad : List.of(new Briefing(EXPECTED.purpose(), "일정 변경이 확정되었습니다.", EXPECTED.check(), EXPECTED.question(), EXPECTED.evidence()), new Briefing(EXPECTED.purpose(), EXPECTED.context(), EXPECTED.check(), EXPECTED.question(), List.of(EVENT)), new Briefing(EXPECTED.purpose(), EXPECTED.context(), EXPECTED.check(), EXPECTED.question(), List.of(EVENT, new Source("other", "v1", "secret"))))) {
             Session s = new Session(new Fixture(), x -> bad); s.select(SCOPE); assertTrue(s.prepare(SCOPE).isEmpty()); assertTrue(s.reopen().isEmpty());
