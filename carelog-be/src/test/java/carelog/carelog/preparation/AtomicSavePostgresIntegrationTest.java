@@ -155,13 +155,15 @@ class AtomicSavePostgresIntegrationTest {
     @Test void localBrowserSyntheticSuccessDeniedAndStale() throws Exception {
         // loopback에만 노출되는 테스트 전용 화면. 생성된 자격은 합성 테스트 객체다.
         var server=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
-        UUID successIntent=UUID.randomUUID(), staleIntent=UUID.randomUUID();
+        UUID successIntent=UUID.randomUUID(), staleIntent=UUID.randomUUID(); AtomicBoolean denyPrepare=new AtomicBoolean(false); java.util.concurrent.atomic.AtomicInteger attempts=new java.util.concurrent.atomic.AtomicInteger();
         server.createContext("/", exchange -> {
             String path=exchange.getRequestURI().getPath(); String body; String type;
             type="text/plain; charset=utf-8";
             body=switch(path) {
-                case "/prepare" -> prepareWithRealRelation(authentication);
-                case "/save" -> saveWithRealRelation(authentication,org,customerId,successIntent,revision,"화면에서 확인한 내용");
+                case "/prepare" -> prepareWithRealRelation(denyPrepare.get() ? null : authentication);
+                case "/deny-next" -> { denyPrepare.set(true); yield "OK"; }
+                case "/allow" -> { denyPrepare.set(false); yield "OK"; }
+                case "/save" -> saveWithRealRelation(authentication,org,customerId,attempts.getAndIncrement()==0 ? successIntent : staleIntent,revision,new String(exchange.getRequestBody().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));
                 case "/denied" -> saveWithRealRelation(authentication,UUID.randomUUID(),customerId,UUID.randomUUID(),revision,"노출 금지");
                 case "/stale" -> saveWithRealRelation(authentication,org,customerId,staleIntent,revision,"오래된 내용");
                 default -> "NOT_FOUND";
@@ -174,7 +176,7 @@ class AtomicSavePostgresIntegrationTest {
         Process vite=null;
         try {
             int fePort; try (var socket=new java.net.ServerSocket(0,0,java.net.InetAddress.getByName("127.0.0.1"))) { fePort=socket.getLocalPort(); }
-            ProcessBuilder viteBuilder=new ProcessBuilder("/workspace/.cloud-setup/tools/node/bin/node", "/workspace/carelog-fe/node_modules/vite/bin/vite.js", "--config", "vite.synthetic.config.ts", "--port", Integer.toString(fePort), "--strictPort");
+            ProcessBuilder viteBuilder=new ProcessBuilder("/workspace/.cloud-setup/tools/node/bin/node", "/workspace/carelog-fe/node_modules/vite/bin/vite.js", "--config", "vite.synthetic.config.ts", "--mode", "test", "--port", Integer.toString(fePort), "--strictPort");
             viteBuilder.directory(new java.io.File("/workspace/work/carelog-local-browser-fe")); viteBuilder.environment().put("SYNTHETIC_BACKEND_URL","http://127.0.0.1:"+server.getAddress().getPort()); viteBuilder.environment().put("VITE_SYNTHETIC_PANEL","enabled");
             viteBuilder.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD); vite=viteBuilder.start();
             String origin="http://127.0.0.1:"+fePort;
@@ -183,18 +185,24 @@ class AtomicSavePostgresIntegrationTest {
             String script="""
               const {chromium}=require('/workspace/carelog-fe/node_modules/.pnpm/node_modules/playwright');
               (async()=>{ const b=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
-                const p=await b.newPage(); await p.goto(process.argv[1]+'/local-proof.html');
-                if (await p.locator('#summary').count()) throw new Error('summary visible before authorization');
-                for(const [id,expected,status] of [['prepare','방문 목적: 이전 상담 내용 확인',200],['save','APPLIED',200],['stale','CONFLICT',409],['denied','UNAVAILABLE',403]]) {
-                  const response=p.waitForResponse(r=>r.url().endsWith('/synthetic/'+id)); await p.locator('#'+id).click(); if ((await response).status()!==status) throw new Error('unexpected status '+id);
-                  await p.waitForFunction(([id,text])=>document.querySelector(id==='prepare'?'#summary':'#result')?.textContent===text,[id,expected]);
-                } if (await p.locator('#summary').count()) throw new Error('summary remained after denied response');
-                await b.close(); console.log('react browser: 200 200 409 403');
+                const p=await b.newPage(); p.setDefaultTimeout(8000); await p.addInitScript(()=>{ window.__CARELOG_TEST_INITIALIZATION__={authAdapterOptions:{bootstrap:'authenticated'}}; });
+                const open=async()=>{ await p.goto(process.argv[1]+'/app/events/followup-tenant-1'); try { await p.locator('[data-assistant-entry=planned-event]').click(); } catch(e) { throw new Error('page '+p.url()+' '+await p.locator('body').innerText()+' '+e); } await p.locator('[data-assistant-page]').waitFor(); };
+                await open(); if(await p.getByText('방문 목적: 이전 상담 내용 확인',{exact:true}).count()) throw new Error('summary visible before auth');
+                await p.request.post(process.argv[1]+'/synthetic/deny-next'); let response=p.waitForResponse(r=>r.url().endsWith('/synthetic/prepare')); await p.locator('[data-assistant-suggested-action]').first().click();
+                if((await response).status()!==403) throw new Error('expected denied preparation'); await p.locator('[data-assistant-error]').waitFor();
+                if(await p.getByText('방문 목적: 이전 상담 내용 확인',{exact:true}).count()) throw new Error('denied summary visible');
+                await p.request.post(process.argv[1]+'/synthetic/allow'); await open(); response=p.waitForResponse(r=>r.url().endsWith('/synthetic/prepare')); await p.locator('[data-assistant-suggested-action]').first().click();
+                if((await response).status()!==200) throw new Error('prepare failed'); await p.locator('[data-assistant-result]').waitFor();
+                await p.locator('[data-assistant-add-to-memo]').click(); await p.locator('[data-assistant-memo]').fill('화면에서 확인한 내용'); response=p.waitForResponse(r=>r.url().endsWith('/synthetic/save')); await p.locator('[data-assistant-memo-save]').click();
+                if((await response).status()!==200) throw new Error('save failed'); await p.locator('[data-assistant-save-confirmation]').waitFor();
+                await open(); await p.locator('[data-assistant-suggested-action]').first().click(); await p.locator('[data-assistant-result]').waitFor(); await p.locator('[data-assistant-add-to-memo]').click(); await p.locator('[data-assistant-memo]').fill('오래된 내용');
+                response=p.waitForResponse(r=>r.url().endsWith('/synthetic/save')); await p.locator('[data-assistant-memo-save]').click(); if((await response).status()!==409) throw new Error('expected conflict');
+                await b.close(); console.log('assistant browser: 403 200 200 409');
               })().catch(e=>{console.error(e);process.exit(1)});
               """;
             Process process=new ProcessBuilder("node","-e",script,origin).redirectErrorStream(true).start();
             assertTrue(process.waitFor(30,TimeUnit.SECONDS)); String output=new String(process.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
-            assertEquals(0,process.exitValue(),output); assertTrue(output.contains("react browser: 200 200 409 403"),output);
+            assertEquals(0,process.exitValue(),output); assertTrue(output.contains("assistant browser: 403 200 200 409"),output);
             assertEquals("기존 메모\n화면에서 확인한 내용",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
         } finally { if(vite!=null) vite.destroyForcibly(); server.stop(0); }
     }
