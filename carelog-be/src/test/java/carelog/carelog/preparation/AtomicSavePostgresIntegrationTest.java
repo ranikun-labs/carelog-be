@@ -13,6 +13,13 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.http.MediaType;
+import carelog.carelog.customerevent.app.CustomerEventService;
+import carelog.carelog.customerevent.web.dto.CustomerEventUpdateRequest;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -24,7 +31,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 실제 Event 저장소와 테스트 전용 의도 테이블을 쓰는 합성 실험. 운영 인가/스키마가 아니다. */
-@SpringBootTest(classes = CarelogApplication.class)
+@SpringBootTest(classes = CarelogApplication.class, properties = "carelog.ai-memo.enabled=true")
+@AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import(PostgreSqlTestContainerConfiguration.class)
 class AtomicSavePostgresIntegrationTest {
@@ -33,6 +41,9 @@ class AtomicSavePostgresIntegrationTest {
     @Autowired RelationRepository relations;
     @Autowired JdbcTemplate jdbc;
     @Autowired TransactionTemplate tx;
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
+    @Autowired CustomerEventService normal;
     UUID org, event, actor, customerId;
     User manager; Relation relation; Authentication authentication;
     AtomicBoolean authorized;
@@ -93,19 +104,20 @@ class AtomicSavePostgresIntegrationTest {
             return save(intent,event,expected,addition);
         });
     }
-    String prepareWithRealRelation(Authentication auth) {
+    record Prepared(String text, long revision) {}
+    Prepared prepareWithRealRelation(Authentication auth) {
         if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof UserPrincipal p)
                 || auth.getAuthorities().stream().noneMatch(a -> a.getAuthority().equals("ROLE_MANAGER"))
-                || !Objects.equals(p.getOrganizationId(),org)) return "UNAVAILABLE";
+                || !Objects.equals(p.getOrganizationId(),org)) return null;
         return tx.execute(status -> {
             var m=users.findByExternalAccountId(p.getAccountId());
             var c=users.findByOrganizationIdAndRoleAndPublicId(org,UserRole.CUSTOMER,customerId);
-            if (m.isEmpty() || c.isEmpty() || !Objects.equals(m.get().getPublicId(),p.getPublicId()) || !Objects.equals(m.get().getOrganizationId(),org)) return "UNAVAILABLE";
+            if (m.isEmpty() || c.isEmpty() || !Objects.equals(m.get().getPublicId(),p.getPublicId()) || !Objects.equals(m.get().getOrganizationId(),org)) return null;
             var r=relations.findByManagerAndCustomerForUpdate(m.get(),c.get());
-            if (r.isEmpty() || r.get().getStatus()!=RelationStatus.ACTIVE || !Objects.equals(r.get().getOrganizationId(),org)) return "UNAVAILABLE";
+            if (r.isEmpty() || r.get().getStatus()!=RelationStatus.ACTIVE || !Objects.equals(r.get().getOrganizationId(),org)) return null;
             var e=events.findByOrganizationIdAndPublicIdForUpdate(org,event);
-            if (e.isEmpty() || e.get().getStatus()!=CustomerEventStatus.PLANNED || !Objects.equals(e.get().getCustomer().getPublicId(),customerId)) return "UNAVAILABLE";
-            return "방문 목적: 이전 상담 내용 확인";
+            if (e.isEmpty() || e.get().getStatus()!=CustomerEventStatus.PLANNED || !Objects.equals(e.get().getCustomer().getPublicId(),customerId)) return null;
+            return new Prepared("방문 목적: " + e.get().getDescriptor(), e.get().getRevision());
         });
     }
     String normalEdit(long expected, String replacement) {
@@ -155,21 +167,37 @@ class AtomicSavePostgresIntegrationTest {
     @Test void localBrowserSyntheticSuccessDeniedAndStale() throws Exception {
         // loopback에만 노출되는 테스트 전용 화면. 생성된 자격은 합성 테스트 객체다.
         var server=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
-        UUID successIntent=UUID.randomUUID(), staleIntent=UUID.randomUUID(); AtomicBoolean denyPrepare=new AtomicBoolean(false); java.util.concurrent.atomic.AtomicInteger attempts=new java.util.concurrent.atomic.AtomicInteger();
+        AtomicBoolean denyPrepare=new AtomicBoolean(false); AtomicBoolean denySave=new AtomicBoolean(false); java.util.concurrent.atomic.AtomicReference<Long> boundRevision=new java.util.concurrent.atomic.AtomicReference<>();
         server.createContext("/", exchange -> {
             String path=exchange.getRequestURI().getPath(); String body; String type;
             type="text/plain; charset=utf-8";
-            body=switch(path) {
-                case "/prepare" -> prepareWithRealRelation(denyPrepare.get() ? null : authentication);
-                case "/deny-next" -> { denyPrepare.set(true); yield "OK"; }
-                case "/allow" -> { denyPrepare.set(false); yield "OK"; }
-                case "/save" -> saveWithRealRelation(authentication,org,customerId,attempts.getAndIncrement()==0 ? successIntent : staleIntent,revision,new String(exchange.getRequestBody().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));
-                case "/denied" -> saveWithRealRelation(authentication,UUID.randomUUID(),customerId,UUID.randomUUID(),revision,"노출 금지");
-                case "/stale" -> saveWithRealRelation(authentication,org,customerId,staleIntent,revision,"오래된 내용");
-                default -> "NOT_FOUND";
-            };
+            int statusCode=200;
+            if (path.equals("/prepare")) {
+                Prepared prepared=prepareWithRealRelation(denyPrepare.get() ? null : authentication);
+                if (prepared==null) { boundRevision.set(null); statusCode=403; body="UNAVAILABLE"; }
+                else { boundRevision.set(prepared.revision()); body=prepared.text(); }
+            } else if (path.equals("/deny-next")) { denyPrepare.set(true); boundRevision.set(null); body="OK"; }
+            else if (path.equals("/allow")) { denyPrepare.set(false); body="OK"; }
+            else if (path.equals("/deny-save")) { denySave.set(true); body="OK"; }
+            else if (path.equals("/note-check")) { body=events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote(); }
+            else if (path.equals("/advance")) {
+                CustomerEventUpdateRequest edit=new CustomerEventUpdateRequest(); edit.setExpectedRevision(boundRevision.get()); edit.setNote("다른 사용자의 최신 메모"); normal.update(org,event,edit); body="OK";
+            } else if (path.equals("/save")) {
+                Long expected=boundRevision.getAndSet(null);
+                if(expected==null) { statusCode=403; body="UNAVAILABLE"; }
+                else {
+                    String addition=new String(exchange.getRequestBody().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+                    String payload=json.writeValueAsString(Map.of("customerId",customerId,"intentId",UUID.randomUUID(),"expectedRevision",expected,"addition",addition));
+                    try {
+                        var result=mvc.perform(post("/customer-events/"+event+"/ai-memo-append")
+                            .header("X-Gateway-Secret","test-gateway-internal-secret").header("X-User-Id",actor)
+                            .header("X-Organization-Id",denySave.getAndSet(false)?UUID.randomUUID():org).header("X-Role","MANAGER").header("X-Public-Id",manager.getPublicId())
+                            .contentType(MediaType.APPLICATION_JSON).content(payload)).andReturn();
+                        statusCode=result.getResponse().getStatus(); body=statusCode==200?"APPLIED":statusCode==409?"CONFLICT":"UNAVAILABLE";
+                    } catch(Exception e) { throw new java.io.IOException(e); }
+                }
+            } else { statusCode=404; body="NOT_FOUND"; }
             byte[] data=body.getBytes(java.nio.charset.StandardCharsets.UTF_8); exchange.getResponseHeaders().set("Content-Type",type);
-            int statusCode=body.equals("UNAVAILABLE") ? 403 : body.equals("CONFLICT") ? 409 : 200;
             exchange.sendResponseHeaders(statusCode,data.length); try (var out=exchange.getResponseBody()) { out.write(data); }
         });
         server.start();
@@ -187,15 +215,18 @@ class AtomicSavePostgresIntegrationTest {
               (async()=>{ const b=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
                 const p=await b.newPage(); p.setDefaultTimeout(8000); await p.addInitScript(()=>{ window.__CARELOG_TEST_INITIALIZATION__={authAdapterOptions:{bootstrap:'authenticated'}}; });
                 const open=async()=>{ await p.goto(process.argv[1]+'/app/events/followup-tenant-1'); try { await p.locator('[data-assistant-entry=planned-event]').click(); } catch(e) { throw new Error('page '+p.url()+' '+await p.locator('body').innerText()+' '+e); } await p.locator('[data-assistant-page]').waitFor(); };
-                await open(); if(await p.getByText('방문 목적: 이전 상담 내용 확인',{exact:true}).count()) throw new Error('summary visible before auth');
+                await open(); if(await p.getByText('방문 목적: 상담',{exact:true}).count()) throw new Error('summary visible before auth');
                 await p.request.post(process.argv[1]+'/synthetic/deny-next'); let response=p.waitForResponse(r=>r.url().endsWith('/synthetic/prepare')); await p.locator('[data-assistant-suggested-action]').first().click();
                 if((await response).status()!==403) throw new Error('expected denied preparation'); await p.locator('[data-assistant-error]').waitFor();
-                if(await p.getByText('방문 목적: 이전 상담 내용 확인',{exact:true}).count()) throw new Error('denied summary visible');
+                if(await p.getByText('방문 목적: 상담',{exact:true}).count()) throw new Error('denied summary visible');
                 await p.request.post(process.argv[1]+'/synthetic/allow'); await open(); response=p.waitForResponse(r=>r.url().endsWith('/synthetic/prepare')); await p.locator('[data-assistant-suggested-action]').first().click();
                 if((await response).status()!==200) throw new Error('prepare failed'); await p.locator('[data-assistant-result]').waitFor();
+                await p.locator('[data-assistant-add-to-memo]').click(); await p.locator('[data-assistant-memo]').fill('거부된 내용'); await p.request.post(process.argv[1]+'/synthetic/deny-save'); response=p.waitForResponse(r=>r.url().endsWith('/synthetic/save')); await p.locator('[data-assistant-memo-save]').click();
+                if((await response).status()!==403) throw new Error('expected actual endpoint denied'); if((await (await p.request.post(process.argv[1]+'/synthetic/note-check')).text())!=='기존 메모') throw new Error('denied request wrote');
+                await open(); await p.locator('[data-assistant-suggested-action]').first().click(); await p.locator('[data-assistant-result]').waitFor();
                 await p.locator('[data-assistant-add-to-memo]').click(); await p.locator('[data-assistant-memo]').fill('화면에서 확인한 내용'); response=p.waitForResponse(r=>r.url().endsWith('/synthetic/save')); await p.locator('[data-assistant-memo-save]').click();
                 if((await response).status()!==200) throw new Error('save failed'); await p.locator('[data-assistant-save-confirmation]').waitFor();
-                await open(); await p.locator('[data-assistant-suggested-action]').first().click(); await p.locator('[data-assistant-result]').waitFor(); await p.locator('[data-assistant-add-to-memo]').click(); await p.locator('[data-assistant-memo]').fill('오래된 내용');
+                await open(); await p.locator('[data-assistant-suggested-action]').first().click(); await p.locator('[data-assistant-result]').waitFor(); await p.locator('[data-assistant-add-to-memo]').click(); await p.locator('[data-assistant-memo]').fill('오래된 내용'); await p.request.post(process.argv[1]+'/synthetic/advance');
                 response=p.waitForResponse(r=>r.url().endsWith('/synthetic/save')); await p.locator('[data-assistant-memo-save]').click(); if((await response).status()!==409) throw new Error('expected conflict');
                 await b.close(); console.log('assistant browser: 403 200 200 409');
               })().catch(e=>{console.error(e);process.exit(1)});
@@ -203,7 +234,7 @@ class AtomicSavePostgresIntegrationTest {
             Process process=new ProcessBuilder("node","-e",script,origin).redirectErrorStream(true).start();
             assertTrue(process.waitFor(30,TimeUnit.SECONDS)); String output=new String(process.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
             assertEquals(0,process.exitValue(),output); assertTrue(output.contains("assistant browser: 403 200 200 409"),output);
-            assertEquals("기존 메모\n화면에서 확인한 내용",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
+            assertEquals("다른 사용자의 최신 메모",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
         } finally { if(vite!=null) vite.destroyForcibly(); server.stop(0); }
     }
     @Test void actualRelationGateAndAtomicSave() {
