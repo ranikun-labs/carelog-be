@@ -12,6 +12,11 @@ import carelog.carelog.user.domain.*;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.http.MediaType;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import java.time.OffsetDateTime;
@@ -20,14 +25,16 @@ import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest(classes=CarelogApplication.class,properties="carelog.ai-memo.enabled=true")
+@AutoConfigureMockMvc
 @ActiveProfiles("test") @Import(PostgreSqlTestContainerConfiguration.class)
 class AiMemoProductionPathIntegrationTest {
     @Autowired UserRepository users; @Autowired RelationRepository relations; @Autowired CustomerEventRepository events;
     @Autowired AiMemoAppendService ai; @Autowired CustomerEventService normal;
-    UUID org, customer, event; UserPrincipal principal;
+    @Autowired MockMvc mvc;
+    UUID org, customer, event, actorId, managerId; UserPrincipal principal;
     @BeforeEach void setup() {
-        org=UUID.randomUUID(); UUID actor=UUID.randomUUID();
-        User m=User.externalManager(actor,"s-"+actor,actor+"@example.test","합성 관리자",org); users.saveAndFlush(m);
+        org=UUID.randomUUID(); UUID actor=UUID.randomUUID(); actorId=actor;
+        User m=User.externalManager(actor,"s-"+actor,actor+"@example.test","합성 관리자",org); users.saveAndFlush(m); managerId=m.getPublicId();
         User c=User.builder().name("합성 고객").role(UserRole.CUSTOMER).build(); c.assignOrganization(org); users.saveAndFlush(c); customer=c.getPublicId();
         Relation relation=Relation.create(m,c); relation.assignOrganization(org); relations.saveAndFlush(relation);
         CustomerEvent e=CustomerEvent.createPlanned(c,OffsetDateTime.parse("2026-12-01T10:00:00Z"),"상담","기존 메모"); e.assignOrganization(org); events.saveAndFlush(e); event=e.getPublicId();
@@ -47,6 +54,17 @@ class AiMemoProductionPathIntegrationTest {
         CustomerEventUpdateRequest good=new CustomerEventUpdateRequest(); good.setNote("일반 편집"); good.setExpectedRevision(0L); assertEquals(1,normal.update(org,event,good).revision());
         assertThrows(RuntimeException.class,()->ai.append(principal,event,req(UUID.randomUUID(),0,"오래된 추가")));
         assertEquals("일반 편집",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
+    }
+    @Test void springEndpointEnforcesAuthenticationAndConflict() throws Exception {
+        UUID intent=UUID.randomUUID();
+        String payload="{\"customerId\":\"%s\",\"intentId\":\"%s\",\"expectedRevision\":0,\"addition\":\"추가\"}".formatted(customer,intent);
+        String other="{\"customerId\":\"%s\",\"intentId\":\"%s\",\"expectedRevision\":0,\"addition\":\"변경\"}".formatted(customer,intent);
+        mvc.perform(post("/customer-events/"+event+"/ai-memo-append").contentType(MediaType.APPLICATION_JSON).content(payload)).andExpect(status().isForbidden());
+        mvc.perform(post("/customer-events/"+event+"/ai-memo-append").header("X-Gateway-Secret","test-gateway-internal-secret").header("X-User-Id",actorId).header("X-Organization-Id",UUID.randomUUID()).header("X-Role","MANAGER").header("X-Public-Id",managerId).contentType(MediaType.APPLICATION_JSON).content(payload)).andExpect(status().isForbidden());
+        mvc.perform(post("/customer-events/"+event+"/ai-memo-append").header("X-Gateway-Secret","test-gateway-internal-secret").header("X-User-Id",actorId).header("X-Organization-Id",org).header("X-Role","MANAGER").header("X-Public-Id",managerId).contentType(MediaType.APPLICATION_JSON).content(payload)).andExpect(status().isOk());
+        mvc.perform(post("/customer-events/"+event+"/ai-memo-append").header("X-Gateway-Secret","test-gateway-internal-secret").header("X-User-Id",actorId).header("X-Organization-Id",org).header("X-Role","MANAGER").header("X-Public-Id",managerId).contentType(MediaType.APPLICATION_JSON).content(payload)).andExpect(status().isOk());
+        mvc.perform(post("/customer-events/"+event+"/ai-memo-append").header("X-Gateway-Secret","test-gateway-internal-secret").header("X-User-Id",actorId).header("X-Organization-Id",org).header("X-Role","MANAGER").header("X-Public-Id",managerId).contentType(MediaType.APPLICATION_JSON).content(other)).andExpect(status().isConflict());
+        assertEquals("기존 메모\n추가",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
     }
     @Test void denyOtherOrganizationAndConcurrentDuplicate() throws Exception {
         UserPrincipal other=new GatewayUserDetails(principal.getAccountId(),UUID.randomUUID(),"MANAGER",principal.getPublicId());
