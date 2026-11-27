@@ -137,6 +137,54 @@ class AtomicSavePostgresIntegrationTest {
         assertEquals(2L,jdbc.queryForObject("SELECT version FROM synthetic_event_versions WHERE event=?",Long.class,event));
         assertEquals("CONFLICT",save(UUID.randomUUID(),event,revision,"추가"));
     }
+    @Test void localBrowserSyntheticSuccessDeniedAndStale() throws Exception {
+        // loopback에만 노출되는 테스트 전용 화면. 생성된 자격은 합성 테스트 객체다.
+        var server=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
+        UUID successIntent=UUID.randomUUID(), staleIntent=UUID.randomUUID();
+        server.createContext("/", exchange -> {
+            String path=exchange.getRequestURI().getPath(); String body; String type;
+            if (path.equals("/")) {
+                type="text/html; charset=utf-8";
+                body="""
+                  <!doctype html><html lang="ko"><meta charset="utf-8"><title>합성 방문 준비</title>
+                  <h1>합성 방문 준비</h1><p>방문 목적: 이전 상담 내용 확인</p>
+                  <button id="save">명시 저장</button><button id="denied">권한 없음 확인</button><button id="stale">오래된 저장 확인</button>
+                  <output id="result"></output><script>
+                  for (const id of ['save','denied','stale']) document.getElementById(id).onclick=async()=>{
+                    const r=await fetch('/'+id,{method:'POST'}); document.getElementById('result').textContent=await r.text();
+                  };
+                  </script></html>
+                  """;
+            } else {
+                type="text/plain; charset=utf-8";
+                body=switch(path) {
+                    case "/save" -> saveWithRealRelation(authentication,org,customerId,successIntent,revision,"화면에서 확인한 내용");
+                    case "/denied" -> saveWithRealRelation(authentication,UUID.randomUUID(),customerId,UUID.randomUUID(),revision,"노출 금지");
+                    case "/stale" -> saveWithRealRelation(authentication,org,customerId,staleIntent,revision,"오래된 내용");
+                    default -> "NOT_FOUND";
+                };
+            }
+            byte[] data=body.getBytes(java.nio.charset.StandardCharsets.UTF_8); exchange.getResponseHeaders().set("Content-Type",type);
+            int statusCode=body.equals("UNAVAILABLE") ? 403 : body.equals("CONFLICT") ? 409 : 200;
+            exchange.sendResponseHeaders(statusCode,data.length); try (var out=exchange.getResponseBody()) { out.write(data); }
+        });
+        server.start();
+        try {
+            String script="""
+              const {chromium}=require('/workspace/carelog-fe/node_modules/.pnpm/node_modules/playwright');
+              (async()=>{ const b=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
+                const p=await b.newPage(); await p.goto(process.argv[1]);
+                for (const [id,expected,status] of [['save','APPLIED',200],['denied','UNAVAILABLE',403],['stale','CONFLICT',409]]) {
+                  const response=p.waitForResponse(r=>r.url().endsWith('/'+id)); await p.locator('#'+id).click(); if ((await response).status()!==status) throw new Error('unexpected status '+id); await p.waitForFunction(x=>document.querySelector('#result').textContent===x,expected);
+                } await b.close(); console.log('browser: APPLIED UNAVAILABLE CONFLICT');
+              })().catch(e=>{console.error(e);process.exit(1)});
+              """;
+            Process process=new ProcessBuilder("node","-e",script,"http://127.0.0.1:"+server.getAddress().getPort()+"/").redirectErrorStream(true).start();
+            assertTrue(process.waitFor(30,TimeUnit.SECONDS)); String output=new String(process.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+            assertEquals(0,process.exitValue(),output); assertTrue(output.contains("browser: APPLIED UNAVAILABLE CONFLICT"),output);
+            assertEquals("기존 메모\n화면에서 확인한 내용",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
+        } finally { server.stop(0); }
+    }
     @Test void actualRelationGateAndAtomicSave() {
         UUID id=UUID.randomUUID();
         assertEquals("UNAVAILABLE",saveWithRealRelation(null,org,customerId,id,revision,"추가"));
