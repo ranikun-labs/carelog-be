@@ -37,6 +37,7 @@ public class AiMemoAppendService {
     @Transactional
     public Preparation prepare(UserPrincipal principal, UUID eventId, UUID customerId, UUID sessionId) {
         if (sessionId==null) throw denied();
+        lockSession(principal,sessionId);
         CustomerEvent event = authorize(principal,eventId,customerId);
         UUID token=UUID.randomUUID();
         SessionKey key=new SessionKey(principal.getAccountId(),principal.getOrganizationId(),sessionId);
@@ -54,6 +55,7 @@ public class AiMemoAppendService {
     @Transactional
     public Receipt append(UserPrincipal principal, UUID eventId, Request request) {
         if (request==null || request.intentId()==null || request.expectedRevision()==null || request.expectedRevision()<0 || request.addition()==null || request.addition().isBlank() || request.sessionId()==null || request.token()==null) throw denied();
+        lockSession(principal,request.sessionId());
         CustomerEvent event=authorize(principal,eventId,request.customerId());
         UUID actor=principal.getAccountId(), org=principal.getOrganizationId();
         SessionKey session=new SessionKey(actor,org,request.sessionId());
@@ -69,6 +71,11 @@ public class AiMemoAppendService {
         String note=event.getNote(); event.updateNote(note==null?addition:note+"\n"+addition); events.flush();
         jdbc.update("INSERT INTO customer_event_memo_intents(actor_id,intent_id,organization_id,customer_id,event_id,expected_revision,addition) VALUES (?,?,?,?,?,?,?)",actor,request.intentId(),org,request.customerId(),eventId,request.expectedRevision(),addition);
         return new Receipt(false,event.getRevision());
+    }
+    private void lockSession(UserPrincipal principal, UUID sessionId) {
+        if (principal==null || principal.getAccountId()==null || principal.getOrganizationId()==null || sessionId==null) throw denied();
+        String key="synthetic-session:"+principal.getAccountId()+":"+principal.getOrganizationId()+":"+sessionId;
+        jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?, 0)) IS NULL",Boolean.class,key);
     }
     private CustomerEvent authorize(UserPrincipal principal, UUID eventId, UUID customerId) {
         if (principal==null || principal.getAccountId()==null || principal.getOrganizationId()==null || principal.getPublicId()==null || !"MANAGER".equals(principal.getRole()) || eventId==null || customerId==null) throw denied();

@@ -15,6 +15,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import org.springframework.context.annotation.Import;
@@ -30,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class AiMemoProductionPathIntegrationTest {
     @Autowired UserRepository users; @Autowired RelationRepository relations; @Autowired CustomerEventRepository events;
     @Autowired AiMemoAppendService ai; @Autowired CustomerEventService normal;
-    @Autowired MockMvc mvc;
+    @Autowired MockMvc mvc; @Autowired JdbcTemplate jdbc; @Autowired TransactionTemplate tx;
     UUID org, customer, event, actorId, managerId, sessionId, token; UserPrincipal principal;
     @BeforeEach void setup() {
         org=UUID.randomUUID(); UUID actor=UUID.randomUUID(); actorId=actor;
@@ -73,6 +75,51 @@ class AiMemoProductionPathIntegrationTest {
         ai.expireSynthetic(principal,sessionId);
         assertThrows(RuntimeException.class,()->ai.append(principal,event,req(UUID.randomUUID(),0,"추가")));
         assertEquals("기존 메모",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
+    }
+    record Target(UUID customer, UUID event) {}
+    Target otherTarget() {
+        User m=users.findByExternalAccountId(actorId).orElseThrow();
+        User c=User.builder().name("다른 합성 고객").role(UserRole.CUSTOMER).build(); c.assignOrganization(org); users.saveAndFlush(c);
+        Relation r=Relation.create(m,c); r.assignOrganization(org); relations.saveAndFlush(r);
+        CustomerEvent e=CustomerEvent.createPlanned(c,OffsetDateTime.parse("2026-12-02T10:00:00Z"),"다른 상담","메모"); e.assignOrganization(org); events.saveAndFlush(e);
+        return new Target(c.getPublicId(),e.getPublicId());
+    }
+    void lockSessionForTest() {
+        String key="synthetic-session:"+actorId+":"+org+":"+sessionId;
+        jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?, 0)) IS NULL",Boolean.class,key);
+    }
+    void waitForBlockedAdvisory() {
+        for (int i=0;i<100;i++) {
+            Integer count=jdbc.queryForObject("SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted",Integer.class);
+            if(count!=null && count>0) return;
+            try { Thread.sleep(20); } catch(InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException(e); }
+        }
+        fail("waiting operation did not block on the session lock");
+    }
+    @Test void newerPreparationWinsBeforeBlockedOldSave() throws Exception {
+        Target other=otherTarget(); ExecutorService pool=Executors.newSingleThreadExecutor();
+        try {
+            final Future<?>[] pending=new Future<?>[1];
+            tx.executeWithoutResult(status -> {
+                lockSessionForTest(); pending[0]=pool.submit(()->ai.append(principal,event,req(UUID.randomUUID(),0,"오래된 추가")));
+                waitForBlockedAdvisory(); ai.prepare(principal,other.event(),other.customer(),sessionId);
+            });
+            assertThrows(ExecutionException.class,()->pending[0].get(10,TimeUnit.SECONDS));
+            assertEquals("기존 메모",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
+        } finally {pool.shutdownNow();}
+    }
+    @Test void oldSaveCompletesBeforeBlockedNewPreparation() throws Exception {
+        Target other=otherTarget(); ExecutorService pool=Executors.newSingleThreadExecutor();
+        try {
+            final Future<AiMemoAppendService.Preparation>[] pending=new Future[1];
+            tx.executeWithoutResult(status -> {
+                lockSessionForTest(); pending[0]=pool.submit(()->ai.prepare(principal,other.event(),other.customer(),sessionId));
+                waitForBlockedAdvisory(); assertFalse(ai.append(principal,event,req(UUID.randomUUID(),0,"먼저 저장")).replayed());
+            });
+            assertNotNull(pending[0].get(10,TimeUnit.SECONDS).token());
+            assertEquals("기존 메모\n먼저 저장",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
+            assertThrows(RuntimeException.class,()->ai.append(principal,event,req(UUID.randomUUID(),0,"이전 토큰")));
+        } finally {pool.shutdownNow();}
     }
     @Test void denyOtherOrganizationAndConcurrentDuplicate() throws Exception {
         UserPrincipal other=new GatewayUserDetails(principal.getAccountId(),UUID.randomUUID(),"MANAGER",principal.getPublicId());
