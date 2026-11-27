@@ -93,6 +93,21 @@ class AtomicSavePostgresIntegrationTest {
             return save(intent,event,expected,addition);
         });
     }
+    String prepareWithRealRelation(Authentication auth) {
+        if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof UserPrincipal p)
+                || auth.getAuthorities().stream().noneMatch(a -> a.getAuthority().equals("ROLE_MANAGER"))
+                || !Objects.equals(p.getOrganizationId(),org)) return "UNAVAILABLE";
+        return tx.execute(status -> {
+            var m=users.findByExternalAccountId(p.getAccountId());
+            var c=users.findByOrganizationIdAndRoleAndPublicId(org,UserRole.CUSTOMER,customerId);
+            if (m.isEmpty() || c.isEmpty() || !Objects.equals(m.get().getPublicId(),p.getPublicId()) || !Objects.equals(m.get().getOrganizationId(),org)) return "UNAVAILABLE";
+            var r=relations.findByManagerAndCustomerForUpdate(m.get(),c.get());
+            if (r.isEmpty() || r.get().getStatus()!=RelationStatus.ACTIVE || !Objects.equals(r.get().getOrganizationId(),org)) return "UNAVAILABLE";
+            var e=events.findByOrganizationIdAndPublicIdForUpdate(org,event);
+            if (e.isEmpty() || e.get().getStatus()!=CustomerEventStatus.PLANNED || !Objects.equals(e.get().getCustomer().getPublicId(),customerId)) return "UNAVAILABLE";
+            return "방문 목적: 이전 상담 내용 확인";
+        });
+    }
     String normalEdit(long expected, String replacement) {
         if (!authorized.get()) return "UNAVAILABLE";
         return tx.execute(status -> {
@@ -143,47 +158,45 @@ class AtomicSavePostgresIntegrationTest {
         UUID successIntent=UUID.randomUUID(), staleIntent=UUID.randomUUID();
         server.createContext("/", exchange -> {
             String path=exchange.getRequestURI().getPath(); String body; String type;
-            if (path.equals("/")) {
-                type="text/html; charset=utf-8";
-                body="""
-                  <!doctype html><html lang="ko"><meta charset="utf-8"><title>합성 방문 준비</title>
-                  <h1>합성 방문 준비</h1><p>방문 목적: 이전 상담 내용 확인</p>
-                  <button id="save">명시 저장</button><button id="denied">권한 없음 확인</button><button id="stale">오래된 저장 확인</button>
-                  <output id="result"></output><script>
-                  for (const id of ['save','denied','stale']) document.getElementById(id).onclick=async()=>{
-                    const r=await fetch('/'+id,{method:'POST'}); document.getElementById('result').textContent=await r.text();
-                  };
-                  </script></html>
-                  """;
-            } else {
-                type="text/plain; charset=utf-8";
-                body=switch(path) {
-                    case "/save" -> saveWithRealRelation(authentication,org,customerId,successIntent,revision,"화면에서 확인한 내용");
-                    case "/denied" -> saveWithRealRelation(authentication,UUID.randomUUID(),customerId,UUID.randomUUID(),revision,"노출 금지");
-                    case "/stale" -> saveWithRealRelation(authentication,org,customerId,staleIntent,revision,"오래된 내용");
-                    default -> "NOT_FOUND";
-                };
-            }
+            type="text/plain; charset=utf-8";
+            body=switch(path) {
+                case "/prepare" -> prepareWithRealRelation(authentication);
+                case "/save" -> saveWithRealRelation(authentication,org,customerId,successIntent,revision,"화면에서 확인한 내용");
+                case "/denied" -> saveWithRealRelation(authentication,UUID.randomUUID(),customerId,UUID.randomUUID(),revision,"노출 금지");
+                case "/stale" -> saveWithRealRelation(authentication,org,customerId,staleIntent,revision,"오래된 내용");
+                default -> "NOT_FOUND";
+            };
             byte[] data=body.getBytes(java.nio.charset.StandardCharsets.UTF_8); exchange.getResponseHeaders().set("Content-Type",type);
             int statusCode=body.equals("UNAVAILABLE") ? 403 : body.equals("CONFLICT") ? 409 : 200;
             exchange.sendResponseHeaders(statusCode,data.length); try (var out=exchange.getResponseBody()) { out.write(data); }
         });
         server.start();
+        Process vite=null;
         try {
+            int fePort; try (var socket=new java.net.ServerSocket(0,0,java.net.InetAddress.getByName("127.0.0.1"))) { fePort=socket.getLocalPort(); }
+            ProcessBuilder viteBuilder=new ProcessBuilder("/workspace/.cloud-setup/tools/node/bin/node", "/workspace/carelog-fe/node_modules/vite/bin/vite.js", "--config", "vite.synthetic.config.ts", "--port", Integer.toString(fePort), "--strictPort");
+            viteBuilder.directory(new java.io.File("/workspace/work/carelog-local-browser-fe")); viteBuilder.environment().put("SYNTHETIC_BACKEND_URL","http://127.0.0.1:"+server.getAddress().getPort()); viteBuilder.environment().put("VITE_SYNTHETIC_PANEL","enabled");
+            viteBuilder.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD); vite=viteBuilder.start();
+            String origin="http://127.0.0.1:"+fePort;
+            boolean ready=false; for (int i=0;i<100 && vite.isAlive();i++) { try { var c=(java.net.HttpURLConnection)new java.net.URL(origin+"/local-proof.html").openConnection(); c.setConnectTimeout(100); if(c.getResponseCode()==200) {ready=true;break;} } catch (java.io.IOException ignored) {} Thread.sleep(100); }
+            assertTrue(ready,"Vite synthetic panel did not start");
             String script="""
               const {chromium}=require('/workspace/carelog-fe/node_modules/.pnpm/node_modules/playwright');
               (async()=>{ const b=await chromium.launch({executablePath:'/usr/bin/chromium',args:['--no-sandbox']});
-                const p=await b.newPage(); await p.goto(process.argv[1]);
-                for (const [id,expected,status] of [['save','APPLIED',200],['denied','UNAVAILABLE',403],['stale','CONFLICT',409]]) {
-                  const response=p.waitForResponse(r=>r.url().endsWith('/'+id)); await p.locator('#'+id).click(); if ((await response).status()!==status) throw new Error('unexpected status '+id); await p.waitForFunction(x=>document.querySelector('#result').textContent===x,expected);
-                } await b.close(); console.log('browser: APPLIED UNAVAILABLE CONFLICT');
+                const p=await b.newPage(); await p.goto(process.argv[1]+'/local-proof.html');
+                if (await p.locator('#summary').count()) throw new Error('summary visible before authorization');
+                for(const [id,expected,status] of [['prepare','방문 목적: 이전 상담 내용 확인',200],['save','APPLIED',200],['stale','CONFLICT',409],['denied','UNAVAILABLE',403]]) {
+                  const response=p.waitForResponse(r=>r.url().endsWith('/synthetic/'+id)); await p.locator('#'+id).click(); if ((await response).status()!==status) throw new Error('unexpected status '+id);
+                  await p.waitForFunction(([id,text])=>document.querySelector(id==='prepare'?'#summary':'#result')?.textContent===text,[id,expected]);
+                } if (await p.locator('#summary').count()) throw new Error('summary remained after denied response');
+                await b.close(); console.log('react browser: 200 200 409 403');
               })().catch(e=>{console.error(e);process.exit(1)});
               """;
-            Process process=new ProcessBuilder("node","-e",script,"http://127.0.0.1:"+server.getAddress().getPort()+"/").redirectErrorStream(true).start();
+            Process process=new ProcessBuilder("node","-e",script,origin).redirectErrorStream(true).start();
             assertTrue(process.waitFor(30,TimeUnit.SECONDS)); String output=new String(process.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
-            assertEquals(0,process.exitValue(),output); assertTrue(output.contains("browser: APPLIED UNAVAILABLE CONFLICT"),output);
+            assertEquals(0,process.exitValue(),output); assertTrue(output.contains("react browser: 200 200 409 403"),output);
             assertEquals("기존 메모\n화면에서 확인한 내용",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
-        } finally { server.stop(0); }
+        } finally { if(vite!=null) vite.destroyForcibly(); server.stop(0); }
     }
     @Test void actualRelationGateAndAtomicSave() {
         UUID id=UUID.randomUUID();
