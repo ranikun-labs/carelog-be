@@ -41,11 +41,12 @@ class LegacyBinaryMixedVersionIntegrationTest {
         assertEquals("4f7f7d67a815a90b718cb715b0e44051a8fca2d843ffe13a57deb301428c1254",jarHash,"구버전 증거 바이너리 불일치");
         ProcessBuilder b=new ProcessBuilder(Path.of(System.getProperty("java.home"),"bin","java").toString(),"-jar",jar.toString(),
             "--server.address=127.0.0.1","--server.port="+oldPort,"--spring.datasource.url="+database.getJdbcUrl(),"--spring.datasource.username="+database.getUsername(),"--spring.datasource.password="+database.getPassword(),
-            "--spring.flyway.enabled=false","--spring.data.redis.host=127.0.0.1","--spring.data.redis.port=6379","--jwt.secret-key=test-signing-key-with-at-least-thirty-two-bytes-for-hs256","--jwt.access-token-validity=3600000","--jwt.refresh-token-validity=86400000","--gateway.internal-secret=test-gateway-internal-secret");
+            "--spring.flyway.enabled=true","--spring.data.redis.host=127.0.0.1","--spring.data.redis.port=6379","--jwt.secret-key=test-signing-key-with-at-least-thirty-two-bytes-for-hs256","--jwt.access-token-validity=3600000","--jwt.refresh-token-validity=86400000","--gateway.internal-secret=test-gateway-internal-secret");
         b.redirectErrorStream(true).redirectOutput(log.toFile()); Process old=b.start();
         try {
             boolean ready=false; for(int i=0;i<200 && old.isAlive();i++) {try { if(request(oldPort,"GET",id,org,actor,pub,null).statusCode()==200) {ready=true;break;} } catch(Exception ignored) {} Thread.sleep(200); }
             assertTrue(ready,()->"old process did not start: "+readLog(log));
+            assertTrue(readLog(log).contains("Successfully validated"),"구버전 Flyway 검증 로그를 찾지 못함");
             assertEquals(409,request(newPort,"PATCH",id,org,actor,pub,"{\"note\":\"구형 FE\"}").statusCode());
             assertEquals(200,request(newPort,"PATCH",id,org,actor,pub,"{\"note\":\"신형 저장\",\"expectedRevision\":0}").statusCode());
             assertTrue(request(oldPort,"PATCH",id,org,actor,pub,"{\"note\":\"구형 덮어쓰기\"}").statusCode()>=400);
