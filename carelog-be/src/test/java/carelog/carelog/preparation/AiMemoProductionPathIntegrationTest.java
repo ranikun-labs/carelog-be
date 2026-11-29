@@ -129,6 +129,16 @@ class AiMemoProductionPathIntegrationTest {
         assertEquals(1,normal.update(org,event,update).revision());
         assertEquals("신형 편집",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
     }
+    @Test void revisionCannotBeResetOrReusedWithoutAnEventChange() {
+        CustomerEventUpdateRequest first=new CustomerEventUpdateRequest(); first.setNote("정상 변경"); first.setExpectedRevision(0L);
+        assertEquals(1,normal.update(org,event,first).revision());
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,()->jdbc.update("UPDATE customer_events SET revision=0 WHERE organization_id=? AND public_id=?",org,event));
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,()->jdbc.update("UPDATE customer_events SET revision=9 WHERE organization_id=? AND public_id=?",org,event));
+        assertEquals(1,events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getRevision());
+        CustomerEventUpdateRequest stale=new CustomerEventUpdateRequest(); stale.setNote("이전 화면"); stale.setExpectedRevision(0L);
+        assertThrows(RuntimeException.class,()->normal.update(org,event,stale));
+        assertEquals("정상 변경",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
+    }
     @Test void denyOtherOrganizationAndConcurrentDuplicate() throws Exception {
         UserPrincipal other=new GatewayUserDetails(principal.getAccountId(),UUID.randomUUID(),"MANAGER",principal.getPublicId());
         assertThrows(RuntimeException.class,()->ai.append(other,event,req(UUID.randomUUID(),0,"침범")));

@@ -6,6 +6,7 @@ import carelog.carelog.customerevent.domain.*;
 import carelog.carelog.user.domain.*;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -22,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 구·신 프로세스가 단일 합성 PostgreSQL을 공유하는 로컬 시험이다. */
 @SpringBootTest(classes=CarelogApplication.class,webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={"server.address=127.0.0.1"})
 @ActiveProfiles("test") @Import(PostgreSqlTestContainerConfiguration.class)
+@EnabledIfEnvironmentVariable(named="CARELOG_LEGACY_JAR", matches=".+")
 class LegacyBinaryMixedVersionIntegrationTest {
     @Autowired UserRepository users; @Autowired CustomerEventRepository events; @Autowired PostgreSQLContainer<?> database; @LocalServerPort int newPort;
     private HttpResponse<String> request(int port,String method,UUID event,UUID org,UUID actor,UUID publicId,String body) throws Exception {
@@ -34,7 +36,10 @@ class LegacyBinaryMixedVersionIntegrationTest {
         CustomerEvent e=CustomerEvent.createPlanned(c,OffsetDateTime.parse("2026-12-01T10:00:00Z"),"원본 목적","기존 메모"); e.assignOrganization(org); events.saveAndFlush(e); UUID id=e.getPublicId();
         int oldPort; try(ServerSocket socket=new ServerSocket(0,0,InetAddress.getByName("127.0.0.1"))) {oldPort=socket.getLocalPort();}
         Path log=Files.createTempFile("carelog-legacy-mixed-", ".log");
-        ProcessBuilder b=new ProcessBuilder("/workspace/.cloud-setup/tools/jdk17/bin/java","-jar","/workspace/work/carelog-legacy-mixed/carelog-be/build/libs/carelog.jar",
+        Path jar=Path.of(System.getenv("CARELOG_LEGACY_JAR"));
+        String jarHash=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(jar)));
+        assertEquals("4f7f7d67a815a90b718cb715b0e44051a8fca2d843ffe13a57deb301428c1254",jarHash,"구버전 증거 바이너리 불일치");
+        ProcessBuilder b=new ProcessBuilder(Path.of(System.getProperty("java.home"),"bin","java").toString(),"-jar",jar.toString(),
             "--server.address=127.0.0.1","--server.port="+oldPort,"--spring.datasource.url="+database.getJdbcUrl(),"--spring.datasource.username="+database.getUsername(),"--spring.datasource.password="+database.getPassword(),
             "--spring.flyway.enabled=false","--spring.data.redis.host=127.0.0.1","--spring.data.redis.port=6379","--jwt.secret-key=test-signing-key-with-at-least-thirty-two-bytes-for-hs256","--jwt.access-token-validity=3600000","--jwt.refresh-token-validity=86400000","--gateway.internal-secret=test-gateway-internal-secret");
         b.redirectErrorStream(true).redirectOutput(log.toFile()); Process old=b.start();
@@ -45,6 +50,7 @@ class LegacyBinaryMixedVersionIntegrationTest {
             assertEquals(200,request(newPort,"PATCH",id,org,actor,pub,"{\"note\":\"신형 저장\",\"expectedRevision\":0}").statusCode());
             assertTrue(request(oldPort,"PATCH",id,org,actor,pub,"{\"note\":\"구형 덮어쓰기\"}").statusCode()>=400);
             assertTrue(request(oldPort,"PATCH",id,org,actor,pub,"{\"descriptor\":\"바뀐 목적\"}").statusCode()>=400);
+            assertTrue(readLog(log).contains("customer event revision required"),"구버전 거절의 DB 원인을 확인하지 못함");
             assertEquals("신형 저장",events.findByOrganizationIdAndPublicId(org,id).orElseThrow().getNote());
             assertEquals("원본 목적",events.findByOrganizationIdAndPublicId(org,id).orElseThrow().getDescriptor());
             assertEquals(200,request(newPort,"PATCH",id,org,actor,pub,"{\"descriptor\":\"신형 목적\"}").statusCode());

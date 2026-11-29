@@ -1,6 +1,10 @@
 -- 혼재 기간에 기존 writer가 이벤트 원본을 revision 없이 변경하는 일을 차단한다.
 CREATE FUNCTION guard_customer_event_revision() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    IF NEW.revision IS DISTINCT FROM OLD.revision
+       AND NEW.revision IS DISTINCT FROM OLD.revision + 1 THEN
+        RAISE EXCEPTION 'customer event revision must advance monotonically' USING ERRCODE = '23514';
+    END IF;
     IF (OLD.note IS DISTINCT FROM NEW.note
         OR OLD.descriptor IS DISTINCT FROM NEW.descriptor
         OR OLD.status IS DISTINCT FROM NEW.status
