@@ -1,0 +1,54 @@
+package carelog.carelog.preparation;
+
+import carelog.carelog.CarelogApplication;
+import carelog.carelog.PostgreSqlTestContainerConfiguration;
+import carelog.carelog.customerevent.domain.*;
+import carelog.carelog.user.domain.*;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ActiveProfiles;
+import java.net.*;
+import java.net.http.*;
+import java.nio.file.*;
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** 구·신 프로세스가 단일 합성 PostgreSQL을 공유하는 로컬 시험이다. */
+@SpringBootTest(classes=CarelogApplication.class,webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={"server.address=127.0.0.1"})
+@ActiveProfiles("test") @Import(PostgreSqlTestContainerConfiguration.class)
+class LegacyBinaryMixedVersionIntegrationTest {
+    @Autowired UserRepository users; @Autowired CustomerEventRepository events; @Autowired PostgreSQLContainer<?> database; @LocalServerPort int newPort;
+    private HttpResponse<String> request(int port,String method,UUID event,UUID org,UUID actor,UUID publicId,String body) throws Exception {
+        var b=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api/v1/customer-events/"+event)).header("X-Gateway-Secret","test-gateway-internal-secret").header("X-User-Id",actor.toString()).header("X-Organization-Id",org.toString()).header("X-Role","MANAGER").header("X-Public-Id",publicId.toString()).header("Content-Type","application/json");
+        return HttpClient.newHttpClient().send(b.method(method,body==null?HttpRequest.BodyPublishers.noBody():HttpRequest.BodyPublishers.ofString(body)).build(),HttpResponse.BodyHandlers.ofString());
+    }
+    @Test void oldBinaryCannotOverwriteAndNewBinaryRemainsUsable() throws Exception {
+        UUID org=UUID.randomUUID(), actor=UUID.randomUUID(), pub=UUID.randomUUID();
+        User c=User.builder().name("합성 고객").role(UserRole.CUSTOMER).build(); c.assignOrganization(org); users.saveAndFlush(c);
+        CustomerEvent e=CustomerEvent.createPlanned(c,OffsetDateTime.parse("2026-12-01T10:00:00Z"),"원본 목적","기존 메모"); e.assignOrganization(org); events.saveAndFlush(e); UUID id=e.getPublicId();
+        int oldPort; try(ServerSocket socket=new ServerSocket(0,0,InetAddress.getByName("127.0.0.1"))) {oldPort=socket.getLocalPort();}
+        Path log=Files.createTempFile("carelog-legacy-mixed-", ".log");
+        ProcessBuilder b=new ProcessBuilder("/workspace/.cloud-setup/tools/jdk17/bin/java","-jar","/workspace/work/carelog-legacy-mixed/carelog-be/build/libs/carelog.jar",
+            "--server.address=127.0.0.1","--server.port="+oldPort,"--spring.datasource.url="+database.getJdbcUrl(),"--spring.datasource.username="+database.getUsername(),"--spring.datasource.password="+database.getPassword(),
+            "--spring.flyway.enabled=false","--spring.data.redis.host=127.0.0.1","--spring.data.redis.port=6379","--jwt.secret-key=test-signing-key-with-at-least-thirty-two-bytes-for-hs256","--jwt.access-token-validity=3600000","--jwt.refresh-token-validity=86400000","--gateway.internal-secret=test-gateway-internal-secret");
+        b.redirectErrorStream(true).redirectOutput(log.toFile()); Process old=b.start();
+        try {
+            boolean ready=false; for(int i=0;i<200 && old.isAlive();i++) {try { if(request(oldPort,"GET",id,org,actor,pub,null).statusCode()==200) {ready=true;break;} } catch(Exception ignored) {} Thread.sleep(200); }
+            assertTrue(ready,()->"old process did not start: "+readLog(log));
+            assertEquals(409,request(newPort,"PATCH",id,org,actor,pub,"{\"note\":\"구형 FE\"}").statusCode());
+            assertEquals(200,request(newPort,"PATCH",id,org,actor,pub,"{\"note\":\"신형 저장\",\"expectedRevision\":0}").statusCode());
+            assertTrue(request(oldPort,"PATCH",id,org,actor,pub,"{\"note\":\"구형 덮어쓰기\"}").statusCode()>=400);
+            assertTrue(request(oldPort,"PATCH",id,org,actor,pub,"{\"descriptor\":\"바뀐 목적\"}").statusCode()>=400);
+            assertEquals("신형 저장",events.findByOrganizationIdAndPublicId(org,id).orElseThrow().getNote());
+            assertEquals("원본 목적",events.findByOrganizationIdAndPublicId(org,id).orElseThrow().getDescriptor());
+            assertEquals(200,request(newPort,"PATCH",id,org,actor,pub,"{\"descriptor\":\"신형 목적\"}").statusCode());
+        } finally { old.destroy(); if(!old.waitFor(10,TimeUnit.SECONDS)) old.destroyForcibly(); Files.deleteIfExists(log); }
+    }
+    private static String readLog(Path path) { try {return Files.readString(path);} catch(Exception e) {return e.toString();} }
+}

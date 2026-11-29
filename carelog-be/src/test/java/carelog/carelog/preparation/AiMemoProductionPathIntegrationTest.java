@@ -121,13 +121,13 @@ class AiMemoProductionPathIntegrationTest {
             assertThrows(RuntimeException.class,()->ai.append(principal,event,req(UUID.randomUUID(),0,"이전 토큰")));
         } finally {pool.shutdownNow();}
     }
-    @Test void legacyWriterWithoutVersionCanEvadeRevisionGuard_characterization() {
-        // 구버전 실행파일 대신 revision을 모르는 SQL을 합성해 혼재 위험만 재현한다.
-        assertEquals(1,jdbc.update("UPDATE customer_events SET note=? WHERE organization_id=? AND public_id=?", "구버전 기록",org,event));
-        assertEquals(0,events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getRevision());
-        CustomerEventUpdateRequest stale=new CustomerEventUpdateRequest(); stale.setNote("이전 화면의 교체"); stale.setExpectedRevision(0L);
-        assertEquals(1,normal.update(org,event,stale).revision());
-        assertEquals("이전 화면의 교체",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
+    @Test void legacyWriterWithoutVersionIsBlockedByDatabaseGuard() {
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,()->jdbc.update("UPDATE customer_events SET note=? WHERE organization_id=? AND public_id=?", "구버전 기록",org,event));
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class,()->jdbc.update("UPDATE customer_events SET descriptor=? WHERE organization_id=? AND public_id=?", "구버전 목적",org,event));
+        assertEquals("기존 메모",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
+        CustomerEventUpdateRequest update=new CustomerEventUpdateRequest(); update.setNote("신형 편집"); update.setExpectedRevision(0L);
+        assertEquals(1,normal.update(org,event,update).revision());
+        assertEquals("신형 편집",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
     }
     @Test void denyOtherOrganizationAndConcurrentDuplicate() throws Exception {
         UserPrincipal other=new GatewayUserDetails(principal.getAccountId(),UUID.randomUUID(),"MANAGER",principal.getPublicId());
