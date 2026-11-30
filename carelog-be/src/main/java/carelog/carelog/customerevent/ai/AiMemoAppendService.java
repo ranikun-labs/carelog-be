@@ -1,6 +1,8 @@
 package carelog.carelog.customerevent.ai;
 
 import carelog.carelog.auth.app.UserPrincipal;
+import carelog.carelog.customerevent.web.dto.StrictRevisionDeserializer;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import carelog.carelog.common.web.exception.CustomException;
 import carelog.carelog.common.web.exception.ExceptionStatus;
 import carelog.carelog.customerevent.domain.*;
@@ -27,7 +29,7 @@ public class AiMemoAppendService {
     public AiMemoAppendService(UserRepository users, RelationRepository relations, CustomerEventRepository events, JdbcTemplate jdbc) {
         this.users=users; this.relations=relations; this.events=events; this.jdbc=jdbc;
     }
-    public record Request(UUID customerId, UUID intentId, Long expectedRevision, String addition, UUID sessionId, UUID token) {}
+    public record Request(UUID customerId, UUID intentId, @JsonDeserialize(using = StrictRevisionDeserializer.class) Long expectedRevision, String addition, UUID sessionId, UUID token) {}
     public record Preparation(UUID token, long revision, String summary) {}
     private record SessionKey(UUID actor, UUID org, UUID session) {}
     private record Bound(UUID token, UUID customer, UUID event, long revision, long expires) {}

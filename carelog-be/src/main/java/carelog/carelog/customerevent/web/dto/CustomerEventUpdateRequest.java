@@ -1,6 +1,7 @@
 package carelog.carelog.customerevent.web.dto;
 
 import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 
 public class CustomerEventUpdateRequest {
 
@@ -14,6 +15,7 @@ public class CustomerEventUpdateRequest {
     private boolean occurredAtPresent;
     private String occurredAt;
 
+    @JsonDeserialize(using = StrictRevisionDeserializer.class)
     @JsonSetter("expectedRevision")
     public void setExpectedRevision(Long expectedRevision) { this.expectedRevision = expectedRevision; }
 

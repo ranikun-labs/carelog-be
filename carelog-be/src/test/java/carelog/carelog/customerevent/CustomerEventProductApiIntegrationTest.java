@@ -164,6 +164,48 @@ class CustomerEventProductApiIntegrationTest {
         assertEventRow(eventPublicId, organizationA, customerA.getPublicId(), "PLANNED", "재예약 메모");
         assertScheduledAt(eventPublicId, "2026-08-20T10:15:00+09:00");
 
+        // 부동소수점·문자열 revision을 정수로 변환하지 않는다.
+        mockMvc.perform(withManager(patch("/customer-events/" + eventId), organizationA)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"note\":\"변환 금지\",\"expectedRevision\":2.5}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(withManager(patch("/customer-events/" + eventId), organizationA)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"note\":\"변환 금지\",\"expectedRevision\":\"2\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(withManager(post("/customer-events/" + eventId + "/occur"), organizationA)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"occurredAt\":\"2026-08-20T10:30:00+09:00\",\"expectedRevision\":2.5}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(withManager(post("/customer-events/" + eventId + "/cancel"), organizationA)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedRevision\":2.5}"))
+                .andExpect(status().isBadRequest());
+
+        // 메모와 일정 필드를 함께 보낸 오래된 화면은 어느 필드도 바꾸지 못한다.
+        mockMvc.perform(withManager(patch("/customer-events/" + eventId), organizationA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"descriptor\":\"이전 목적\",\"scheduledAt\":\"2026-08-21T10:00:00+09:00\",\"note\":\"이전 메모\",\"expectedRevision\":0}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(withManager(patch("/customer-events/" + eventId), organizationA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"descriptor\":\"누락 revision\"}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(withManager(post("/customer-events/" + eventId + "/occur"), organizationA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"occurredAt\":\"2026-08-20T10:30:00+09:00\"}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(withManager(post("/customer-events/" + eventId + "/occur"), organizationA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"occurredAt\":\"2026-08-20T10:30:00+09:00\",\"expectedRevision\":0}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(withManager(post("/customer-events/" + eventId + "/cancel"), organizationA))
+                .andExpect(status().isConflict());
+        mockMvc.perform(withManager(post("/customer-events/" + eventId + "/cancel"), organizationA)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedRevision\":0}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(withManager(get("/customer-events/" + eventId), organizationA))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.descriptor").doesNotExist())
+                .andExpect(jsonPath("$.data.note").value("재예약 메모"))
+                .andExpect(jsonPath("$.data.revision").value(2));
+        assertScheduledAt(eventPublicId, "2026-08-20T10:15:00+09:00");
+
         // PLANNED lifecycle에서 occurredAt 직접 수정과 scheduledAt clear는 거부한다.
         mockMvc.perform(withManager(patch("/customer-events/" + eventId), organizationA)
                         .contentType(MediaType.APPLICATION_JSON)
