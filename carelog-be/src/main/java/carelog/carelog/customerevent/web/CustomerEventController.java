@@ -5,6 +5,7 @@ import carelog.carelog.common.web.dto.response.ApiResponse;
 import carelog.carelog.customerevent.app.CustomerEventService;
 import carelog.carelog.customerevent.app.CustomerEventServiceImpl;
 import carelog.carelog.customerevent.web.dto.CustomerEventCreateRequest;
+import carelog.carelog.customerevent.web.dto.CustomerEventCancelRequest;
 import carelog.carelog.customerevent.web.dto.CustomerEventOccurRequest;
 import carelog.carelog.customerevent.web.dto.CustomerEventResponse;
 import carelog.carelog.customerevent.web.dto.CustomerEventUpdateRequest;
@@ -77,13 +78,15 @@ public class CustomerEventController {
         OffsetDateTime occurredAt = CustomerEventServiceImpl.parseRequiredTime(
                 request == null ? null : request.occurredAt());
         return ApiResponse.ok(customerEventService.occur(
-                principal.getOrganizationId(), eventId, occurredAt));
+                principal.getOrganizationId(), eventId, occurredAt, request.expectedRevision()));
     }
 
     @PostMapping("/{eventId}/cancel")
     public ResponseEntity<ApiResponse<CustomerEventResponse>> cancel(
             @PathVariable UUID eventId,
+            @RequestBody(required = false) CustomerEventCancelRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ApiResponse.ok(customerEventService.cancel(principal.getOrganizationId(), eventId));
+        return ApiResponse.ok(customerEventService.cancel(principal.getOrganizationId(), eventId,
+                request == null ? null : request.expectedRevision()));
     }
 }

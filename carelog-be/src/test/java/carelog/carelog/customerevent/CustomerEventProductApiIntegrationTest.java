@@ -139,7 +139,7 @@ class CustomerEventProductApiIntegrationTest {
         // absent note는 유지하고, present null descriptor는 clear한다.
         mockMvc.perform(withManager(patch("/customer-events/" + eventId), organizationA)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"descriptor\":null}"))
+                        .content("{\"descriptor\":null,\"expectedRevision\":0}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.descriptor").doesNotExist())
                 .andExpect(jsonPath("$.data.note").value("초기 메모"));
@@ -171,12 +171,12 @@ class CustomerEventProductApiIntegrationTest {
                 .andExpect(status().isConflict());
         mockMvc.perform(withManager(patch("/customer-events/" + eventId), organizationA)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"scheduledAt\":null}"))
+                        .content("{\"scheduledAt\":null,\"expectedRevision\":2}"))
                 .andExpect(status().isBadRequest());
 
         String occurredBody = mockMvc.perform(withManager(post("/customer-events/" + eventId + "/occur"), organizationA)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"occurredAt\":\"2026-08-20T10:30:00+09:00\"}"))
+                        .content("{\"occurredAt\":\"2026-08-20T10:30:00+09:00\",\"expectedRevision\":2}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("OCCURRED"))
                 .andExpect(jsonPath("$.data.occurredAt").value("2026-08-20T10:30:00+09:00"))
@@ -316,7 +316,7 @@ class CustomerEventProductApiIntegrationTest {
         assertEventRow(plannedPublicId, organizationId, customer.getPublicId(), "PLANNED", null);
         assertScheduledAt(plannedPublicId, "2026-08-20T10:00:00+09:00");
 
-        String cancellationBody = mockMvc.perform(withManager(post("/customer-events/" + plannedEventId + "/cancel"), organizationId))
+        String cancellationBody = mockMvc.perform(withManager(post("/customer-events/" + plannedEventId + "/cancel"), organizationId).contentType(MediaType.APPLICATION_JSON).content("{\"expectedRevision\":0}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("CANCELLED"))
                 .andExpect(jsonPath("$.data.occurredAt").doesNotExist())

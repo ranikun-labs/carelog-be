@@ -54,7 +54,7 @@ class LegacyBinaryMixedVersionIntegrationTest {
             assertTrue(readLog(log).contains("customer event revision required"),"구버전 거절의 DB 원인을 확인하지 못함");
             assertEquals("신형 저장",events.findByOrganizationIdAndPublicId(org,id).orElseThrow().getNote());
             assertEquals("원본 목적",events.findByOrganizationIdAndPublicId(org,id).orElseThrow().getDescriptor());
-            assertEquals(200,request(newPort,"PATCH",id,org,actor,pub,"{\"descriptor\":\"신형 목적\"}").statusCode());
+            assertEquals(200,request(newPort,"PATCH",id,org,actor,pub,"{\"descriptor\":\"신형 목적\",\"expectedRevision\":1}").statusCode());
         } finally { old.destroy(); if(!old.waitFor(10,TimeUnit.SECONDS)) old.destroyForcibly(); Files.deleteIfExists(log); }
     }
     private static String readLog(Path path) { try {return Files.readString(path);} catch(Exception e) {return e.toString();} }

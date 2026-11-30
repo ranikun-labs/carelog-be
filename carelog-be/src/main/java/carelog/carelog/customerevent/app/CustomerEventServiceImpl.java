@@ -112,13 +112,13 @@ public class CustomerEventServiceImpl implements CustomerEventService {
             throw invalidEvent();
         }
 
+        if (request.descriptorPresent() || request.notePresent() || request.scheduledAtPresent() || request.occurredAtPresent()) {
+            requireRevision(event, request.expectedRevision());
+        }
         if (request.descriptorPresent()) {
             event.updateDescriptor(request.descriptor());
         }
         if (request.notePresent()) {
-            if (request.expectedRevision() == null || request.expectedRevision() != event.getRevision()) {
-                throw new CustomException(ExceptionStatus.CUSTOMER_EVENT_REVISION_CONFLICT);
-            }
             event.updateNote(request.note());
         }
         if (request.scheduledAtPresent()) {
@@ -133,8 +133,9 @@ public class CustomerEventServiceImpl implements CustomerEventService {
 
     @Override
     @Transactional
-    public CustomerEventResponse occur(UUID organizationId, UUID eventId, OffsetDateTime occurredAt) {
+    public CustomerEventResponse occur(UUID organizationId, UUID eventId, OffsetDateTime occurredAt, Long expectedRevision) {
         CustomerEvent event = findEventForUpdate(organizationId, eventId);
+        requireRevision(event, expectedRevision);
         event.occur(occurredAt);
         customerEventRepository.flush();
         return CustomerEventResponse.from(event);
@@ -142,11 +143,18 @@ public class CustomerEventServiceImpl implements CustomerEventService {
 
     @Override
     @Transactional
-    public CustomerEventResponse cancel(UUID organizationId, UUID eventId) {
+    public CustomerEventResponse cancel(UUID organizationId, UUID eventId, Long expectedRevision) {
         CustomerEvent event = findEventForUpdate(organizationId, eventId);
+        requireRevision(event, expectedRevision);
         event.cancel();
         customerEventRepository.flush();
         return CustomerEventResponse.from(event);
+    }
+
+    private void requireRevision(CustomerEvent event, Long expectedRevision) {
+        if (expectedRevision == null || expectedRevision != event.getRevision()) {
+            throw new CustomException(ExceptionStatus.CUSTOMER_EVENT_REVISION_CONFLICT);
+        }
     }
 
     private CustomerEvent findEvent(UUID organizationId, UUID eventId) {

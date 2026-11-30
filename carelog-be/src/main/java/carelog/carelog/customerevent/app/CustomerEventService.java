@@ -20,7 +20,7 @@ public interface CustomerEventService {
     CustomerEventResponse update(
             UUID organizationId, UUID eventId, CustomerEventUpdateRequest request);
 
-    CustomerEventResponse occur(UUID organizationId, UUID eventId, OffsetDateTime occurredAt);
+    CustomerEventResponse occur(UUID organizationId, UUID eventId, OffsetDateTime occurredAt, Long expectedRevision);
 
-    CustomerEventResponse cancel(UUID organizationId, UUID eventId);
+    CustomerEventResponse cancel(UUID organizationId, UUID eventId, Long expectedRevision);
 }

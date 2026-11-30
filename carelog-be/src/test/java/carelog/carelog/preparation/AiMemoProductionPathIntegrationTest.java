@@ -1,6 +1,9 @@
 package carelog.carelog.preparation;
 
 import carelog.carelog.CarelogApplication;
+import carelog.carelog.common.web.exception.CustomException;
+import carelog.carelog.common.web.exception.ExceptionStatus;
+import org.junit.jupiter.api.function.Executable;
 import carelog.carelog.PostgreSqlTestContainerConfiguration;
 import carelog.carelog.auth.app.*;
 import carelog.carelog.customerevent.ai.AiMemoAppendService;
@@ -146,13 +149,38 @@ class AiMemoProductionPathIntegrationTest {
         var current=events.findByOrganizationIdAndPublicId(org,event).orElseThrow();
         assertEquals("오래된 화면",current.getNote()); assertEquals(2,current.getRevision());
     }
-    @Test void staleDescriptorAndScheduledTimeIgnoreExpectedRevision_characterization() {
-        CustomerEventUpdateRequest fresh=new CustomerEventUpdateRequest(); fresh.setDescriptor("최신 목적"); fresh.setScheduledAt("2026-12-02T10:00:00Z");
+    private static void assertRevisionConflict(Executable action) {
+        assertEquals(ExceptionStatus.CUSTOMER_EVENT_REVISION_CONFLICT, assertThrows(CustomException.class,action).getExceptionStatus());
+    }
+    @Test void staleDescriptorAndScheduledTimeAreRejectedWithoutMutation() {
+        CustomerEventUpdateRequest fresh=new CustomerEventUpdateRequest(); fresh.setDescriptor("최신 목적"); fresh.setScheduledAt("2026-12-02T10:00:00Z"); fresh.setExpectedRevision(0L);
         assertEquals(1,normal.update(org,event,fresh).revision());
         CustomerEventUpdateRequest stale=new CustomerEventUpdateRequest(); stale.setExpectedRevision(0L); stale.setDescriptor("이전 목적"); stale.setScheduledAt("2026-12-01T10:00:00Z");
-        assertEquals(2,normal.update(org,event,stale).revision());
+        assertRevisionConflict(()->normal.update(org,event,stale));
         var current=events.findByOrganizationIdAndPublicId(org,event).orElseThrow();
-        assertEquals("이전 목적",current.getDescriptor()); assertTrue(current.getScheduledAt().isEqual(OffsetDateTime.parse("2026-12-01T10:00:00Z")));
+        assertEquals(1,current.getRevision()); assertEquals("최신 목적",current.getDescriptor()); assertTrue(current.getScheduledAt().isEqual(OffsetDateTime.parse("2026-12-02T10:00:00Z")));
+    }
+    @Test void mixedPatchAndStateTransitionsCheckRevisionAtomically() {
+        CustomerEventUpdateRequest first=new CustomerEventUpdateRequest(); first.setExpectedRevision(0L); first.setDescriptor("최신 목적");
+        assertEquals(1,normal.update(org,event,first).revision());
+        CustomerEventUpdateRequest stale=new CustomerEventUpdateRequest(); stale.setExpectedRevision(0L); stale.setDescriptor("이전 목적"); stale.setNote("이전 메모");
+        assertRevisionConflict(()->normal.update(org,event,stale));
+        CustomerEventUpdateRequest missing=new CustomerEventUpdateRequest(); missing.setScheduledAt("2026-12-03T10:00:00Z");
+        assertRevisionConflict(()->normal.update(org,event,missing));
+        var unchanged=events.findByOrganizationIdAndPublicId(org,event).orElseThrow();
+        assertEquals("최신 목적",unchanged.getDescriptor()); assertEquals("기존 메모",unchanged.getNote()); assertEquals(1,unchanged.getRevision());
+        assertRevisionConflict(()->normal.occur(org,event,OffsetDateTime.parse("2026-12-01T10:30:00Z"),0L));
+        assertEquals(CustomerEventStatus.OCCURRED,normal.occur(org,event,OffsetDateTime.parse("2026-12-01T10:30:00Z"),1L).status());
+        assertRevisionConflict(()->normal.occur(org,event,OffsetDateTime.parse("2026-12-01T10:30:00Z"),1L));
+        assertEquals(CustomerEventStatus.OCCURRED,events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getStatus());
+    }
+    @Test void cancellationRejectsStaleMissingAndDuplicate() {
+        CustomerEventUpdateRequest update=new CustomerEventUpdateRequest(); update.setExpectedRevision(0L); update.setDescriptor("최신 목적"); normal.update(org,event,update);
+        assertRevisionConflict(()->normal.cancel(org,event,null));
+        assertRevisionConflict(()->normal.cancel(org,event,0L));
+        assertEquals(CustomerEventStatus.CANCELLED,normal.cancel(org,event,1L).status());
+        assertRevisionConflict(()->normal.cancel(org,event,1L));
+        assertEquals(CustomerEventStatus.CANCELLED,events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getStatus());
     }
     @Test void denyOtherOrganizationAndConcurrentDuplicate() throws Exception {
         UserPrincipal other=new GatewayUserDetails(principal.getAccountId(),UUID.randomUUID(),"MANAGER",principal.getPublicId());

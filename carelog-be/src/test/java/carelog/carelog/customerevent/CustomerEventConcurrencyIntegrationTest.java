@@ -79,7 +79,7 @@ class CustomerEventConcurrencyIntegrationTest {
             Future<ExceptionStatus> cancel = executor.submit(() -> {
                 transactionBStarted.countDown();
                 try {
-                    customerEventService.cancel(organizationId, eventId);
+                    customerEventService.cancel(organizationId, eventId, 0L);
                     return null;
                 } catch (CustomException exception) {
                     return exception.getExceptionStatus();
@@ -94,7 +94,7 @@ class CustomerEventConcurrencyIntegrationTest {
 
             occur.get(5, TimeUnit.SECONDS);
             assertThat(cancel.get(5, TimeUnit.SECONDS))
-                    .isEqualTo(ExceptionStatus.INVALID_CUSTOMER_EVENT_TRANSITION);
+                    .isEqualTo(ExceptionStatus.CUSTOMER_EVENT_REVISION_CONFLICT);
             assertThat(customerEventRepository.findByOrganizationIdAndPublicId(organizationId, eventId))
                     .get()
                     .extracting(event -> event.getStatus())
