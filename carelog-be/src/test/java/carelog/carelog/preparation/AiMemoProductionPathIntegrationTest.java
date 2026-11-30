@@ -146,6 +146,14 @@ class AiMemoProductionPathIntegrationTest {
         var current=events.findByOrganizationIdAndPublicId(org,event).orElseThrow();
         assertEquals("오래된 화면",current.getNote()); assertEquals(2,current.getRevision());
     }
+    @Test void staleDescriptorAndScheduledTimeIgnoreExpectedRevision_characterization() {
+        CustomerEventUpdateRequest fresh=new CustomerEventUpdateRequest(); fresh.setDescriptor("최신 목적"); fresh.setScheduledAt("2026-12-02T10:00:00Z");
+        assertEquals(1,normal.update(org,event,fresh).revision());
+        CustomerEventUpdateRequest stale=new CustomerEventUpdateRequest(); stale.setExpectedRevision(0L); stale.setDescriptor("이전 목적"); stale.setScheduledAt("2026-12-01T10:00:00Z");
+        assertEquals(2,normal.update(org,event,stale).revision());
+        var current=events.findByOrganizationIdAndPublicId(org,event).orElseThrow();
+        assertEquals("이전 목적",current.getDescriptor()); assertTrue(current.getScheduledAt().isEqual(OffsetDateTime.parse("2026-12-01T10:00:00Z")));
+    }
     @Test void denyOtherOrganizationAndConcurrentDuplicate() throws Exception {
         UserPrincipal other=new GatewayUserDetails(principal.getAccountId(),UUID.randomUUID(),"MANAGER",principal.getPublicId());
         assertThrows(RuntimeException.class,()->ai.append(other,event,req(UUID.randomUUID(),0,"침범")));
