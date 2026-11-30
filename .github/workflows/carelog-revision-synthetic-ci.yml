@@ -1,0 +1,29 @@
+name: Carelog aggregate revision synthetic verification
+on:
+  push:
+    branches: [review/seoul-dev-carelog-revision-ci]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 27bf736ea554cc4fc489146f50898ff4c17425ab
+          persist-credentials: false
+      - name: Verify fixed candidate
+        run: test "$(git rev-parse HEAD)" = 27bf736ea554cc4fc489146f50898ff4c17425ab
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set Docker API compatibility
+        run: printf 'api.version=1.44\n' > "$HOME/.docker-java.properties"
+      - name: Run synthetic PostgreSQL tests
+        run: |
+          ./gradlew :carelog-be:test --no-daemon --stacktrace --console=plain \
+            --tests 'carelog.carelog.customerevent.CustomerEventProductApiIntegrationTest' \
+            --tests 'carelog.carelog.customerevent.CustomerEventConcurrencyIntegrationTest' \
+            --tests 'carelog.carelog.preparation.AiMemoProductionPathIntegrationTest'
