@@ -139,6 +139,13 @@ class AiMemoProductionPathIntegrationTest {
         assertThrows(RuntimeException.class,()->normal.update(org,event,stale));
         assertEquals("정상 변경",events.findByOrganizationIdAndPublicId(org,event).orElseThrow().getNote());
     }
+    @Test void unconditionalRevisionIncrementStillAllowsLostUpdate_characterization() {
+        // 구버전 writer가 아닌, revision을 올리지만 예상값을 비교하지 않는 외부 writer의 위험 재현이다.
+        assertEquals(1,jdbc.update("UPDATE customer_events SET note=?, revision=revision+1 WHERE organization_id=? AND public_id=?", "선행 기록",org,event));
+        assertEquals(1,jdbc.update("UPDATE customer_events SET note=?, revision=revision+1 WHERE organization_id=? AND public_id=?", "오래된 화면",org,event));
+        var current=events.findByOrganizationIdAndPublicId(org,event).orElseThrow();
+        assertEquals("오래된 화면",current.getNote()); assertEquals(2,current.getRevision());
+    }
     @Test void denyOtherOrganizationAndConcurrentDuplicate() throws Exception {
         UserPrincipal other=new GatewayUserDetails(principal.getAccountId(),UUID.randomUUID(),"MANAGER",principal.getPublicId());
         assertThrows(RuntimeException.class,()->ai.append(other,event,req(UUID.randomUUID(),0,"침범")));
