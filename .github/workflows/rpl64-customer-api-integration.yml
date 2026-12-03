@@ -92,6 +92,7 @@ jobs:
           ./gradlew :carelog-be:test \
             --tests 'carelog.carelog.customer.CustomerProductApiIntegrationTest' \
             --tests 'carelog.carelog.customerevent.CustomerEventProductApiIntegrationTest' \
+            --tests 'carelog.carelog.user.app.projection.ExternalManagerProjectionIntegrationTest' \
             --no-daemon --stacktrace --console=plain
 
       - name: Run dedicated RPL-64 FE HTTP/PostgreSQL integration tests
