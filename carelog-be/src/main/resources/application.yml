@@ -72,3 +72,7 @@ logging:
     carelog.carelog: INFO
     org.springframework.security: WARN
     org.hibernate.type.descriptor.sql: WARN
+    # DB 오류(예: 유일성 제약 위반) 시 Hibernate가 PostgreSQL 오류 detail을 ERROR로 찍는다.
+    # 예: Key (email)=(...) already exists. 개인정보 값이 들어 있어 이 로거를 끈다(모든 프로필 공통).
+    # 오류 자체는 그대로 예외로 전파되어 서비스가 처리·변환하고, 예외 타입 체인은 핸들러/AOP 로그가 기록한다.
+    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: OFF
