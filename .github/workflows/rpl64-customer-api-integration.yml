@@ -37,6 +37,7 @@ jobs:
           repository: ranikun-labs/carelog-fe
           ref: 190c70564df5261b9a711b8e23cd7b457bbccbc9
           path: carelog-fe
+          ssh-key: ${{ secrets.CARELOG_FE_DEPLOY_KEY }}
           persist-credentials: false
 
       - name: Verify backend and frontend source SHAs
