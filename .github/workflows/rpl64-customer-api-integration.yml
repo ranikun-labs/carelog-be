@@ -31,13 +31,23 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
+      - name: Mint read-only token for carelog-fe
+        id: fe-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.CARELOG_FE_READER_APP_ID }}
+          private-key: ${{ secrets.CARELOG_FE_READER_APP_PRIVATE_KEY }}
+          owner: ranikun-labs
+          repositories: carelog-fe
+          permission-contents: read
+
       - name: Checkout pinned Carelog FE #22 source
         uses: actions/checkout@v4
         with:
           repository: ranikun-labs/carelog-fe
           ref: 190c70564df5261b9a711b8e23cd7b457bbccbc9
           path: carelog-fe
-          ssh-key: ${{ secrets.CARELOG_FE_DEPLOY_KEY }}
+          token: ${{ steps.fe-token.outputs.token }}
           persist-credentials: false
 
       - name: Verify backend and frontend source SHAs
