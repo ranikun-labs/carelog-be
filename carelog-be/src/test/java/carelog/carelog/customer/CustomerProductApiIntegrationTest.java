@@ -13,15 +13,24 @@ import carelog.carelog.user.domain.UserRole;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.http.server.PathContainer;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import org.springframework.web.util.UriComponentsBuilder;
+import org.springframework.web.util.pattern.PathPatternParser;
 
+import java.net.URI;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -34,6 +43,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -47,6 +57,10 @@ class CustomerProductApiIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    @Qualifier("requestMappingHandlerMapping")
+    private RequestMappingHandlerMapping apiMappings;
 
     @Autowired
     private UserRepository userRepository;
@@ -244,6 +258,72 @@ class CustomerProductApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data", hasSize(1)))
                 .andExpect(jsonPath("$.data[0].publicId").value(relationId.toString()));
+    }
+
+    @Test
+    @DisplayName("등록된 모든 일반 API의 요청은 허용되지 않은 역할이면 컨트롤러 진입 전 403이다")
+    void registeredProductRoutes_rejectDeniedRolesBeforeRouting() throws Exception {
+        UUID organizationId = UUID.randomUUID();
+        String pathId = UUID.randomUUID().toString();
+        int checked = 0;
+        for (var mapping : apiMappings.getHandlerMethods().keySet()) {
+            var methods = mapping.getMethodsCondition().getMethods();
+            if (methods.isEmpty()) {
+                methods = EnumSet.of(RequestMethod.GET, RequestMethod.HEAD, RequestMethod.POST,
+                        RequestMethod.PUT, RequestMethod.PATCH, RequestMethod.DELETE);
+            }
+            for (String pattern : mapping.getPatternValues()) {
+                // Identity claims와 enrollment는 별도 내부 체인이 소유한다.
+                if (pattern.equals("/internal") || pattern.startsWith("/internal/")) {
+                    continue;
+                }
+                String routePattern = pattern.isEmpty() ? "/" : pattern;
+                URI path = UriComponentsBuilder.fromPath(routePattern)
+                        .build().expand(name -> pathId).encode().toUri();
+                assertThat(PathPatternParser.defaultInstance.parse(routePattern)
+                        .matches(PathContainer.parsePath(path.getRawPath())))
+                        .as("요청 경로가 등록된 패턴과 일치: %s -> %s", pattern, path)
+                        .isTrue();
+                for (RequestMethod method : methods) {
+                    // OPTIONS의 기존 CORS 동작은 위의 별도 경계 테스트에서 검증한다.
+                    if (method == RequestMethod.OPTIONS) {
+                        continue;
+                    }
+                    for (String role : List.of("CUSTOMER", "", "UNRECOGNIZED", "customer", "manager")) {
+                        var result = mockMvc.perform(withRole(request(HttpMethod.valueOf(method.name()), path),
+                                        organizationId, role))
+                                .andReturn();
+                        assertThat(result.getResponse().getStatus())
+                                .as("%s %s, 역할 '%s'", method, pattern, role)
+                                .isEqualTo(403);
+                        assertThat(result.getHandler())
+                                .as("%s %s, 역할 '%s'는 컨트롤러에 진입하지 않는다", method, pattern, role)
+                                .isNull();
+                    }
+                    checked++;
+                }
+            }
+        }
+        assertThat(checked).as("검증된 일반 API 메서드와 경로").isPositive();
+    }
+
+    @Test
+    @DisplayName("일반 사용자 이메일 조회와 수정은 CUSTOMER 또는 미인증 요청을 차단한다")
+    void genericUserRoutes_rejectCustomerAndAnonymousRequests() throws Exception {
+        String emailPath = "/users/email/pilot@example.test";
+        String updatePath = "/users/" + UUID.randomUUID();
+        UUID organizationId = UUID.randomUUID();
+
+        mockMvc.perform(withRole(get(emailPath), organizationId, "CUSTOMER"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(withRole(patch(updatePath), organizationId, "CUSTOMER")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(emailPath).header("X-Gateway-Secret", GATEWAY_SECRET))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(patch(updatePath).header("X-Gateway-Secret", GATEWAY_SECRET)
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

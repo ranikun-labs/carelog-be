@@ -236,27 +236,18 @@ class GatewayHeaderAuthFilterCharacterizationTest {
                 .containsExactly("ROLE_MANAGER");
     }
 
-    @DisplayName("[Known Limitation] X-Role 헤더가 없으면 role=null 상태로 인증을 설정하고 권한 문자열은 ROLE_null이 된다")
+    @DisplayName("X-User-Id가 있어도 X-Role 헤더가 없으면 인증을 설정하지 않고 403으로 차단한다")
     @Test
-    void doFilterInternal_missingRoleHeader_setsNullRoleAndRoleNullAuthority() throws Exception {
-        UUID accountId = UUID.randomUUID();
-        UUID organizationId = UUID.randomUUID();
-        UUID publicId = UUID.randomUUID();
+    void doFilterInternal_missingRoleHeader_returns403WithoutAuthentication() throws Exception {
         when(request.getHeader("X-Gateway-Secret")).thenReturn(INTERNAL_SECRET);
-        when(request.getHeader("X-User-Id")).thenReturn(accountId.toString());
-        when(request.getHeader("X-Organization-Id")).thenReturn(organizationId.toString());
+        when(request.getHeader("X-User-Id")).thenReturn(UUID.randomUUID().toString());
         when(request.getHeader("X-Role")).thenReturn(null);
-        when(request.getHeader("X-Public-Id")).thenReturn(publicId.toString());
 
         filter.doFilterInternal(request, response, filterChain);
 
-        verify(filterChain).doFilter(request, response);
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        GatewayUserDetails principal = (GatewayUserDetails) authentication.getPrincipal();
-        assertThat(principal.getRole()).isNull();
-        assertThat(authentication.getAuthorities())
-                .extracting(Object::toString)
-                .containsExactly("ROLE_null");
+        verify(response).sendError(HttpServletResponse.SC_FORBIDDEN, "Forbidden");
+        verifyNoInteractions(filterChain);
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
     }
 
     @DisplayName("[Known Limitation] 시크릿만 일치하면 호출자가 직접 보낸 신원 헤더도 그대로 신뢰한다 - 신뢰 경계는 secret 값 하나뿐이다 " +

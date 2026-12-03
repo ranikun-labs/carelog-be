@@ -39,18 +39,20 @@ public class GatewayHeaderAuthFilter extends OncePerRequestFilter {
         }
 
         String role = request.getHeader("X-Role");
+        String userId = request.getHeader("X-User-Id");
+        boolean hasUserId = userId != null && !userId.isBlank();
         // 향후 공유 항목 조회는 별도 읽기 전용 토큰 경로에서 검증한다.
-        if (isCustomerRole(role)) {
+        // 사용자 ID 없이 CUSTOMER 역할만 전달된 요청도 기존과 같이 차단한다.
+        if (hasUserId ? !UserRole.MANAGER.name().equals(role) : isCustomerRole(role)) {
             response.sendError(HttpServletResponse.SC_FORBIDDEN, "Forbidden");
             return;
         }
 
         // 헤더에서 유저 정보 추출
-        String userId = request.getHeader("X-User-Id");
         String organizationId = request.getHeader("X-Organization-Id");
         String publicId = request.getHeader("X-Public-Id");
 
-        if (userId != null && !userId.isBlank()) {
+        if (hasUserId) {
             if (organizationId == null || publicId == null) {
                 response.sendError(HttpServletResponse.SC_FORBIDDEN, "Missing required auth headers");
                 return;
