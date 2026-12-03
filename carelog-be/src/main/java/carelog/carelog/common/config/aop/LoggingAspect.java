@@ -1,5 +1,6 @@
 package carelog.carelog.common.config.aop;
 
+import carelog.carelog.common.logging.ExceptionTypeChain;
 import jakarta.servlet.http.*;
 import lombok.extern.slf4j.*;
 import org.aspectj.lang.*;
@@ -47,8 +48,9 @@ public class LoggingAspect {
             return result;
         } catch (Exception e) {
             long duration = System.currentTimeMillis() - startTime;
-            log.error("<===== [{}] {} -  ❌ FAILED ({}ms) - {}: {}",
-                    method, url, duration, e.getClass().getSimpleName(), e.getMessage());
+            // 예외 메시지는 개인정보를 담을 수 있어 로그에 남기지 않는다. 타입 이름 체인만 기록한다.
+            log.error("<===== [{}] {} -  ❌ FAILED ({}ms) - {} causes={}",
+                    method, url, duration, e.getClass().getSimpleName(), ExceptionTypeChain.causeChain(e));
             throw e;
         }
     }
@@ -78,8 +80,9 @@ public class LoggingAspect {
             return result;
         } catch (Exception e) {
             long duration = System.currentTimeMillis() - startTime;
-            log.error("[Service] {}.{} - EXCEPTION ({}ms) - {}",
-                    className, methodName, duration, e.getMessage());
+            // 예외 메시지는 로그에 남기지 않는다(개인정보 보호). 타입 이름 체인만 기록한다.
+            log.error("[Service] {}.{} - EXCEPTION ({}ms) - {} causes={}",
+                    className, methodName, duration, e.getClass().getSimpleName(), ExceptionTypeChain.causeChain(e));
             throw e;
         }
     }
@@ -116,10 +119,11 @@ public class LoggingAspect {
         String className = getSimpleClassName(joinPoint);
         String methodName = joinPoint.getSignature().getName();
 
-        log.error("❌ [Exception] {}.{} - {}: {}",
+        // 예외 메시지·stack trace는 로그에 남기지 않는다(개인정보 보호). 타입과 원인 체인만 기록한다.
+        log.error("❌ [Exception] {}.{} - {} causes={}",
                 className, methodName,
                 ex.getClass().getSimpleName(),
-                ex.getMessage());
+                ExceptionTypeChain.causeChain(ex));
     }
 
     // === Helper Methods ===
