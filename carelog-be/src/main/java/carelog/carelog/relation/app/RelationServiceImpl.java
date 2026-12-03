@@ -36,6 +36,12 @@ public class RelationServiceImpl implements RelationService {
                 .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
     }
 
+    private void requireManager(UserPrincipal principal) {
+        if (!UserRole.MANAGER.name().equals(principal.getRole())) {
+            throw new CustomException(ExceptionStatus.ACCESS_DENIED);
+        }
+    }
+
     @Override
     @Transactional
     public RelationResponse createRelation(UUID customerPublicId, UserPrincipal userDetails) {
@@ -60,11 +66,11 @@ public class RelationServiceImpl implements RelationService {
 
     @Override
     public RelationResponse findRelationByPublicId(UUID relationPublicId, UserPrincipal userDetails) {
+        requireManager(userDetails);
         Relation relation = relationRepository.findByPublicId(relationPublicId)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.RELATION_NOT_FOUND));
 
-        if (!userDetails.getPublicId().equals(relation.getManager().getPublicId()) &&
-                !userDetails.getPublicId().equals(relation.getCustomer().getPublicId())) {
+        if (!relation.getManager().getPublicId().equals(userDetails.getPublicId())) {
             throw new CustomException(ExceptionStatus.ACCESS_DENIED);
         }
 
@@ -74,8 +80,8 @@ public class RelationServiceImpl implements RelationService {
 
     @Override
     public RelationResponse findRelationByManagerAndCustomer(UUID managerPublicId, UUID customerPublicId, UserPrincipal userDetails) {
-        if (!userDetails.getPublicId().equals(managerPublicId) &&
-                !userDetails.getPublicId().equals(customerPublicId)) {
+        requireManager(userDetails);
+        if (!managerPublicId.equals(userDetails.getPublicId())) {
             throw new CustomException(ExceptionStatus.ACCESS_DENIED);
         }
 
@@ -103,17 +109,15 @@ public class RelationServiceImpl implements RelationService {
 
     @Override
     public List<RelationResponse> findAllRelationsByCustomer(UUID customerPublicId, UserPrincipal userDetails) {
-        if (!userDetails.getPublicId().equals(customerPublicId)) {
-            throw new CustomException(ExceptionStatus.ACCESS_DENIED);
-        }
-
-        User customer = userRepository.findByPublicId(customerPublicId)
+        requireManager(userDetails);
+        User manager = resolveManager(userDetails);
+        User customer = userRepository.findByOrganizationIdAndRoleAndPublicId(
+                        userDetails.getOrganizationId(), UserRole.CUSTOMER, customerPublicId)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
 
-        List<RelationResponse> responses = relationRepository.findAllByCustomer(customer).stream()
+        return relationRepository.findByManagerAndCustomer(manager, customer).stream()
                 .map(RelationResponse::from)
                 .toList();
-        return responses;
     }
 
     @Override

@@ -1,6 +1,7 @@
 package carelog.carelog.auth.web;
 
 import carelog.carelog.auth.app.*;
+import carelog.carelog.user.domain.UserRole;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import lombok.*;
@@ -20,7 +21,7 @@ public class GatewayHeaderAuthFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return "OPTIONS".equalsIgnoreCase(request.getMethod());
+        return "OPTIONS".equalsIgnoreCase(request.getMethod()) && !isCustomerRole(request.getHeader("X-Role"));
     }
 
     @Override
@@ -37,10 +38,16 @@ public class GatewayHeaderAuthFilter extends OncePerRequestFilter {
             return;
         }
 
+        String role = request.getHeader("X-Role");
+        // 향후 공유 항목 조회는 별도 읽기 전용 토큰 경로에서 검증한다.
+        if (isCustomerRole(role)) {
+            response.sendError(HttpServletResponse.SC_FORBIDDEN, "Forbidden");
+            return;
+        }
+
         // 헤더에서 유저 정보 추출
         String userId = request.getHeader("X-User-Id");
         String organizationId = request.getHeader("X-Organization-Id");
-        String role = request.getHeader("X-Role");
         String publicId = request.getHeader("X-Public-Id");
 
         if (userId != null && !userId.isBlank()) {
@@ -80,5 +87,9 @@ public class GatewayHeaderAuthFilter extends OncePerRequestFilter {
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    private static boolean isCustomerRole(String role) {
+        return UserRole.CUSTOMER.name().equalsIgnoreCase(role);
     }
 }

@@ -94,6 +94,7 @@ class GatewayHeaderAuthFilterCharacterizationTest {
     @Test
     void doFilterInternal_validSecretNoUserIdHeader_continuesChainWithoutAuthentication() throws Exception {
         when(request.getHeader("X-Gateway-Secret")).thenReturn(INTERNAL_SECRET);
+        when(request.getHeader("X-Role")).thenReturn(null);
         when(request.getHeader("X-User-Id")).thenReturn(null);
 
         filter.doFilterInternal(request, response, filterChain);
@@ -107,11 +108,25 @@ class GatewayHeaderAuthFilterCharacterizationTest {
     @Test
     void doFilterInternal_validSecretBlankUserIdHeader_continuesChainWithoutAuthentication() throws Exception {
         when(request.getHeader("X-Gateway-Secret")).thenReturn(INTERNAL_SECRET);
+        when(request.getHeader("X-Role")).thenReturn(null);
         when(request.getHeader("X-User-Id")).thenReturn("   ");
 
         filter.doFilterInternal(request, response, filterChain);
 
         verify(filterChain).doFilter(request, response);
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+    }
+
+    @Test
+    @DisplayName("신뢰된 CUSTOMER 역할은 사용자 ID 헤더가 없어도 인증을 설정하지 않고 403으로 차단한다")
+    void doFilterInternal_customerRoleWithoutUserId_returns403WithoutContinuingChain() throws Exception {
+        when(request.getHeader("X-Gateway-Secret")).thenReturn(INTERNAL_SECRET);
+        when(request.getHeader("X-Role")).thenReturn("CUSTOMER");
+
+        filter.doFilterInternal(request, response, filterChain);
+
+        verify(response).sendError(HttpServletResponse.SC_FORBIDDEN, "Forbidden");
+        verifyNoInteractions(filterChain);
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
     }
 
