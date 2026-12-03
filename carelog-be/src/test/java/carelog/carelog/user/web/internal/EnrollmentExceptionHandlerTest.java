@@ -26,9 +26,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 등록 내부 API 예외 처리 계약 검증.
- * 응답(상태·본문)은 기존과 같아야 하고, 예기치 못한 실패만 ERROR 로그 1건을 남긴다.
- * 로그에는 예외 타입 체인만 남고, 예외 메시지와 stack trace는 남으면 안 된다.
+ * EnrollmentExceptionHandler 단독 검증(AOP 없음).
+ * 전체 앱의 로그(AOP 포함)는 {@link EnrollmentExceptionLoggingWebMvcTest}가 검증한다.
  */
 class EnrollmentExceptionHandlerTest {
     private static final String PII_SENTINEL = "PII-SENTINEL x@y.com";
@@ -58,7 +57,6 @@ class EnrollmentExceptionHandlerTest {
 
     @Test
     void unexpectedFailureKeeps500AndLogsTypeChainOnlyWithoutMessageOrThrowable() throws Exception {
-        // 원인 예외의 메시지에 개인정보 값이 들어 있는 상황을 재현한다.
         doThrow(new IllegalStateException("outer wrapper",
                 new IllegalArgumentException(PII_SENTINEL)))
                 .when(projection).project(any(), any(), any(), any());
@@ -77,8 +75,9 @@ class EnrollmentExceptionHandlerTest {
                 .doesNotContain(PII_SENTINEL, "outer wrapper", PII_USER_ID, PII_EMAIL, PII_NAME, accountId.toString());
     }
 
+    /** 핸들러 자신은 409를 로그로 남기지 않는다. (앱 전체에서는 AOP가 별도로 ERROR를 남김. 전체 검증은 WebMvcTest 참고) */
     @Test
-    void expectedConflictKeeps409AndIsNotLoggedAtError() throws Exception {
+    void handlerItselfDoesNotLogConflict() throws Exception {
         doThrow(new ProjectionConflictException()).when(projection).project(any(), any(), any(), any());
 
         mvc.perform(put(path()).contentType(MediaType.APPLICATION_JSON).content(BODY))
@@ -95,49 +94,11 @@ class EnrollmentExceptionHandlerTest {
         assertThat(errorEvents()).isEmpty();
     }
 
-    @Test
-    void causeChainIsCappedAtTenLevels() {
-        RuntimeException head = new RuntimeException("level-0");
-        Throwable current = head;
-        for (int i = 1; i <= 15; i++) {
-            RuntimeException next = new RuntimeException("level-" + i);
-            current.initCause(next);
-            current = next;
-        }
-        assertThat(EnrollmentExceptionHandler.causeChain(head))
-                .isEqualTo("RuntimeException>RuntimeException>RuntimeException>RuntimeException>RuntimeException"
-                        + ">RuntimeException>RuntimeException>RuntimeException>RuntimeException>RuntimeException");
-    }
-
-    @Test
-    void causeChainStopsOnCycle() {
-        CyclicException a = new CyclicException("a");
-        CyclicException b = new CyclicException("b");
-        a.next = b;
-        b.next = a;
-
-        assertThat(EnrollmentExceptionHandler.causeChain(a)).isEqualTo("CyclicException");
-    }
-
     private String path() {
         return "/internal/v1/identity/carelog/enrollments/" + accountId;
     }
 
     private List<ILoggingEvent> errorEvents() {
         return appender.list.stream().filter(e -> e.getLevel() == Level.ERROR).toList();
-    }
-
-    /** 원인 체인 순환을 만들기 위한 테스트 전용 예외. */
-    private static final class CyclicException extends RuntimeException {
-        private Throwable next;
-
-        CyclicException(String message) {
-            super(message);
-        }
-
-        @Override
-        public synchronized Throwable getCause() {
-            return next;
-        }
     }
 }
