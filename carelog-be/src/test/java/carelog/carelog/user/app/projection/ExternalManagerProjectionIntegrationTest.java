@@ -14,10 +14,16 @@ import carelog.carelog.user.domain.ManagerType;
 import carelog.carelog.user.web.dto.ManagerCreateRequest;
 import carelog.carelog.user.domain.UserRepository;
 import carelog.carelog.user.web.dto.UserUpdateRequest;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.IThrowableProxy;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -38,6 +44,7 @@ class ExternalManagerProjectionIntegrationTest {
     @Autowired UserService userService;
     @Autowired RelationService relationService;
     @Autowired TransactionTemplate transactions;
+    @Autowired JdbcTemplate jdbc;
 
     @Test
     void replayUsesOriginalReceiptAndPreservesTenantWithoutLocalCredential() {
@@ -88,6 +95,40 @@ class ExternalManagerProjectionIntegrationTest {
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    /**
+     * 실제 PostgreSQL 유일성 제약(users_email_key) 위반 경로에서 PII가 로그에 남지 않는지 검증한다.
+     * 소프트 삭제된 행은 existsByEmail(@SQLRestriction)에서 보이지 않지만 DB 제약에는 남아 있어,
+     * 서비스 사전 검사를 통과해 saveAndFlush에서 실제 DB 위반이 난다.
+     */
+    @Test
+    void realDbUniqueViolationLeaksNoEmailIntoAnyLog() {
+        String sentinelEmail = "pii-sentinel-" + UUID.randomUUID() + "@example.test";
+        UUID firstExternal = UUID.randomUUID();
+        service.project(firstExternal, "u" + UUID.randomUUID(), sentinelEmail, "First");
+        jdbc.update("UPDATE users SET deleted_at = now() WHERE external_account_id = ?", firstExternal);
+
+        Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        root.addAppender(appender);
+        try {
+            assertThatThrownBy(() -> service.project(UUID.randomUUID(), "u" + UUID.randomUUID(), sentinelEmail, "Second"))
+                    .isInstanceOf(ExternalManagerProjectionService.ProjectionConflictException.class);
+
+            assertThat(appender.list).noneMatch(e -> e.getFormattedMessage().contains(sentinelEmail));
+            assertThat(appender.list).noneMatch(e -> throwableMentions(e.getThrowableProxy(), sentinelEmail));
+        } finally {
+            root.detachAppender(appender);
+        }
+    }
+
+    private static boolean throwableMentions(IThrowableProxy proxy, String needle) {
+        for (IThrowableProxy current = proxy; current != null; current = current.getCause()) {
+            if (current.getMessage() != null && current.getMessage().contains(needle)) return true;
+        }
+        return false;
     }
 
     private boolean attempt(UUID external, String userId) {
