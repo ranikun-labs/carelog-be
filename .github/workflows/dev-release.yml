@@ -13,7 +13,7 @@ permissions: {}
 
 jobs:
   test:
-    if: github.repository == 'ranikun-labs/carelog-be' && github.ref == 'refs/heads/dev'
+    if: github.repository == 'ranikun-labs/carelog-be' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
