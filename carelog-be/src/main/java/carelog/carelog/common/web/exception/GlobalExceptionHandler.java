@@ -1,9 +1,10 @@
 package carelog.carelog.common.web.exception;
 
 import carelog.carelog.auth.app.port.oauth.OAuthStateStoreUnavailableException;
+import carelog.carelog.common.idempotency.IdempotencyKeyReusedException;
 import carelog.carelog.common.web.dto.response.ApiResponse;
-import org.springframework.validation.FieldError;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.validation.FieldError;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -12,6 +13,8 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+
+import java.util.Map;
 
 @Slf4j
 @RestControllerAdvice
@@ -25,6 +28,18 @@ public class GlobalExceptionHandler {
         log.warn("CustomException occurred: {}", e.getMessage());
         ExceptionStatus status = e.getExceptionStatus();
         ApiResponse<Object> response = ApiResponse.of(status.getHttpStatus(), status.getMessage());
+        return new ResponseEntity<>(response, status.getHttpStatus());
+    }
+
+    /**
+     * Idempotency-Key 재사용 충돌. 전역 에러 형식(status/message)은 그대로 두고 data에만 code를 싣는다.
+     */
+    @ExceptionHandler(IdempotencyKeyReusedException.class)
+    public ResponseEntity<ApiResponse<Object>> handleIdempotencyKeyReused(IdempotencyKeyReusedException e) {
+        ExceptionStatus status = e.getExceptionStatus();
+        ApiResponse<Object> response = ApiResponse.of(
+                status.getHttpStatus(), status.getMessage(),
+                Map.of("code", IdempotencyKeyReusedException.CODE));
         return new ResponseEntity<>(response, status.getHttpStatus());
     }
 

@@ -4,6 +4,8 @@ import carelog.carelog.CarelogApplication;
 import carelog.carelog.PostgreSqlTestContainerConfiguration;
 import carelog.carelog.common.web.exception.CustomException;
 import carelog.carelog.common.web.exception.ExceptionStatus;
+import carelog.carelog.common.idempotency.IdempotencyOperation;
+import carelog.carelog.common.idempotency.IdempotencyScope;
 import carelog.carelog.customerevent.app.CustomerEventService;
 import carelog.carelog.customerevent.domain.CustomerEventRepository;
 import carelog.carelog.customerevent.domain.CustomerEventStatus;
@@ -56,7 +58,8 @@ class CustomerEventConcurrencyIntegrationTest {
         customer.assignOrganization(organizationId);
         customer = userRepository.saveAndFlush(customer);
 
-        UUID eventId = customerEventService.create(organizationId, new CustomerEventCreateRequest(
+        UUID eventId = customerEventService.create(IdempotencyScope.of(organizationId, UUID.randomUUID(),
+                IdempotencyOperation.CUSTOMER_EVENT_CREATE, "concurrency-setup-1"), new CustomerEventCreateRequest(
                 customer.getPublicId(), "PLANNED", "2026-08-20T10:00:00+09:00",
                 null, "상담", null)).id();
 

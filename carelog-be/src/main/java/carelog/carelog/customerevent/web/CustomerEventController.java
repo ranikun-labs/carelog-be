@@ -1,6 +1,9 @@
 package carelog.carelog.customerevent.web;
 
 import carelog.carelog.auth.app.UserPrincipal;
+import carelog.carelog.common.idempotency.IdempotencyKeyValidator;
+import carelog.carelog.common.idempotency.IdempotencyOperation;
+import carelog.carelog.common.idempotency.IdempotencyScope;
 import carelog.carelog.common.web.dto.response.ApiResponse;
 import carelog.carelog.customerevent.app.CustomerEventService;
 import carelog.carelog.customerevent.app.CustomerEventServiceImpl;
@@ -8,6 +11,7 @@ import carelog.carelog.customerevent.web.dto.CustomerEventCreateRequest;
 import carelog.carelog.customerevent.web.dto.CustomerEventOccurRequest;
 import carelog.carelog.customerevent.web.dto.CustomerEventResponse;
 import carelog.carelog.customerevent.web.dto.CustomerEventUpdateRequest;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -32,12 +36,19 @@ import java.util.UUID;
 public class CustomerEventController {
 
     private final CustomerEventService customerEventService;
+    private final IdempotencyKeyValidator idempotencyKeyValidator;
 
+    /** Idempotency-Key 필수. 재요청(같은 키·같은 본문)은 기존 이벤트를 201로 반환하고, 다른 본문은 409다. */
     @PostMapping
     public ResponseEntity<ApiResponse<CustomerEventResponse>> create(
             @RequestBody(required = false) CustomerEventCreateRequest request,
-            @AuthenticationPrincipal UserPrincipal principal) {
-        return ApiResponse.created(customerEventService.create(principal.getOrganizationId(), request));
+            @AuthenticationPrincipal UserPrincipal principal,
+            HttpServletRequest httpRequest) {
+        String key = idempotencyKeyValidator.validate(httpRequest);
+        IdempotencyScope scope = IdempotencyScope.of(
+                principal.getOrganizationId(), principal.getAccountId(),
+                IdempotencyOperation.CUSTOMER_EVENT_CREATE, key);
+        return ApiResponse.created(customerEventService.create(scope, request));
     }
 
     @GetMapping("/{eventId}")

@@ -1,5 +1,9 @@
 package carelog.carelog.customer.app;
 
+import carelog.carelog.common.idempotency.IdempotencyFingerprint;
+import carelog.carelog.common.idempotency.IdempotencyOperation;
+import carelog.carelog.common.idempotency.IdempotencyScope;
+import carelog.carelog.common.idempotency.IdempotentCreateExecutor;
 import carelog.carelog.common.web.exception.CustomException;
 import carelog.carelog.common.web.exception.ExceptionStatus;
 import carelog.carelog.customer.web.dto.CustomerCreateRequest;
@@ -21,21 +25,35 @@ import java.util.UUID;
 public class CustomerServiceImpl implements CustomerService {
 
     private final UserRepository userRepository;
+    private final IdempotentCreateExecutor idempotentCreateExecutor;
 
+    /**
+     * 고객 생성은 Idempotency-Key 범위 안에서 한 번만 실제 생성된다.
+     * 검증 실패는 쓰기 전에 던져지므로 키가 남지 않는다.
+     */
     @Override
-    @Transactional
-    public CustomerResponse create(CustomerCreateRequest request, UUID organizationId) {
+    public CustomerResponse create(CustomerCreateRequest request, IdempotencyScope scope) {
+        UUID organizationId = scope.organizationId();
         requireOrganizationId(organizationId);
         validateDisplayName(request.displayName());
+        String fingerprint = IdempotencyFingerprint.calculate(
+                IdempotencyOperation.CUSTOMER_CREATE, request.displayName(), request.customerMemo());
 
-        User customer = User.builder()
-                .name(request.displayName())
-                .customerMemo(request.customerMemo())
-                .role(UserRole.CUSTOMER)
-                .build();
-        customer.assignOrganization(organizationId);
-
-        return CustomerResponse.from(userRepository.save(customer));
+        return idempotentCreateExecutor.execute(
+                scope,
+                fingerprint,
+                () -> {
+                    User customer = User.builder()
+                            .name(request.displayName())
+                            .customerMemo(request.customerMemo())
+                            .role(UserRole.CUSTOMER)
+                            .build();
+                    customer.assignOrganization(organizationId);
+                    User saved = userRepository.save(customer);
+                    return new IdempotentCreateExecutor.Created<>(
+                            saved.getPublicId(), CustomerResponse.from(saved));
+                },
+                publicId -> CustomerResponse.from(findCustomer(organizationId, publicId)));
     }
 
     @Override
