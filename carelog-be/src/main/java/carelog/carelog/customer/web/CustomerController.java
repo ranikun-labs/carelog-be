@@ -1,11 +1,15 @@
 package carelog.carelog.customer.web;
 
 import carelog.carelog.auth.app.UserPrincipal;
+import carelog.carelog.common.idempotency.IdempotencyKeyValidator;
+import carelog.carelog.common.idempotency.IdempotencyOperation;
+import carelog.carelog.common.idempotency.IdempotencyScope;
 import carelog.carelog.common.web.dto.response.ApiResponse;
 import carelog.carelog.customer.app.CustomerService;
 import carelog.carelog.customer.web.dto.CustomerCreateRequest;
 import carelog.carelog.customer.web.dto.CustomerResponse;
 import carelog.carelog.customer.web.dto.CustomerUpdateRequest;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -29,14 +33,24 @@ import java.util.UUID;
 public class CustomerController {
 
     private final CustomerService customerService;
+    private final IdempotencyKeyValidator idempotencyKeyValidator;
 
+    /**
+     * Idempotency-Key 필수. 같은 키 + 같은 본문의 재요청은 기존 고객을 201로 반환한다(최초 생성과 동일 상태 코드).
+     * 같은 키 + 다른 본문은 409(idempotency_key_reused).
+     */
     @PostMapping
     @PreAuthorize("hasRole('MANAGER')")
     public ResponseEntity<ApiResponse<CustomerResponse>> createCustomer(
             @Valid @RequestBody CustomerCreateRequest request,
-            @AuthenticationPrincipal UserPrincipal userPrincipal
+            @AuthenticationPrincipal UserPrincipal userPrincipal,
+            HttpServletRequest httpRequest
     ) {
-        CustomerResponse response = customerService.create(request, userPrincipal.getOrganizationId());
+        String key = idempotencyKeyValidator.validate(httpRequest);
+        IdempotencyScope scope = IdempotencyScope.of(
+                userPrincipal.getOrganizationId(), userPrincipal.getAccountId(),
+                IdempotencyOperation.CUSTOMER_CREATE, key);
+        CustomerResponse response = customerService.create(request, scope);
         return ApiResponse.created(response);
     }
 

@@ -2,7 +2,14 @@ package carelog.carelog.customer.app;
 
 import carelog.carelog.common.web.exception.CustomException;
 import carelog.carelog.common.web.exception.ExceptionStatus;
+import carelog.carelog.common.idempotency.IdempotencyOperation;
+import carelog.carelog.common.idempotency.IdempotencyRecordRepository;
+import carelog.carelog.common.idempotency.IdempotencyScope;
+import carelog.carelog.common.idempotency.IdempotentCreateExecutor;
 import carelog.carelog.customer.web.dto.CustomerCreateRequest;
+import org.junit.jupiter.api.BeforeEach;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import carelog.carelog.customer.web.dto.CustomerResponse;
 import carelog.carelog.customer.web.dto.CustomerUpdateRequest;
 import carelog.carelog.user.domain.User;
@@ -31,8 +38,23 @@ class CustomerServiceImplTest {
     @Mock
     private UserRepository userRepository;
 
-    @InjectMocks
+    @Mock
+    private IdempotencyRecordRepository idempotencyRecordRepository;
+
+    @Mock
+    private PlatformTransactionManager transactionManager;
+
     private CustomerServiceImpl customerService;
+
+    @BeforeEach
+    void setUp() {
+        customerService = new CustomerServiceImpl(userRepository, new IdempotentCreateExecutor(
+                new TransactionTemplate(transactionManager), idempotencyRecordRepository));
+    }
+
+    private static IdempotencyScope scope(UUID organizationId) {
+        return IdempotencyScope.of(organizationId, UUID.randomUUID(), IdempotencyOperation.CUSTOMER_CREATE, "unit-key-1");
+    }
 
     @Test
     @DisplayName("고객 생성은 전달받은 organizationId만 소유자로 저장하고 CustomerResponse만 반환한다")
@@ -41,7 +63,7 @@ class CustomerServiceImplTest {
         when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         CustomerResponse response = customerService.create(
-                new CustomerCreateRequest("고객 A", "초기 메모"), organizationId);
+                new CustomerCreateRequest("고객 A", "초기 메모"), scope(organizationId));
 
         ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
         verify(userRepository).save(captor.capture());
@@ -121,7 +143,7 @@ class CustomerServiceImplTest {
         UUID organizationId = UUID.randomUUID();
 
         assertThatThrownBy(() -> customerService.create(
-                new CustomerCreateRequest("   ", null), organizationId))
+                new CustomerCreateRequest("   ", null), scope(organizationId)))
                 .isInstanceOf(CustomException.class)
                 .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.INVALID_CUSTOMER_DISPLAY_NAME);
 

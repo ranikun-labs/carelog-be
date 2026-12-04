@@ -17,6 +17,7 @@ public enum ExceptionStatus {
         INVALID_OAUTH_RETURN_TO(HttpStatus.BAD_REQUEST, "유효하지 않은 로그인 완료 후 이동 경로입니다."),
         INVALID_CUSTOMER_DISPLAY_NAME(HttpStatus.BAD_REQUEST, "고객 표시 이름은 필수이며 공백만 입력할 수 없습니다."),
         INVALID_CUSTOMER_EVENT(HttpStatus.BAD_REQUEST, "고객 이벤트 요청이 유효하지 않습니다."),
+        INVALID_IDEMPOTENCY_KEY(HttpStatus.BAD_REQUEST, "Idempotency-Key 헤더는 정확히 하나가 필요하며 형식이 유효해야 합니다."),
 
 
         // 404 NOT_FOUND
@@ -34,6 +35,7 @@ public enum ExceptionStatus {
         OAUTH_ACCOUNT_NOT_LINKED(HttpStatus.CONFLICT, "연결된 Carelog 계정이 없습니다."),
         OAUTH_IDENTITY_CONFLICT(HttpStatus.CONFLICT, "OAuth 계정 연결 상태가 유효하지 않습니다."),
         INVALID_CUSTOMER_EVENT_TRANSITION(HttpStatus.CONFLICT, "허용되지 않는 고객 이벤트 상태 전이입니다."),
+        IDEMPOTENCY_KEY_REUSED(HttpStatus.CONFLICT, "이미 다른 요청에 사용된 Idempotency-Key입니다."),
 
         // 403 FORBIDDEN
         DISABLED_PRODUCT_CLIENT(HttpStatus.FORBIDDEN, "비활성화된 제품 인증 Client입니다."),

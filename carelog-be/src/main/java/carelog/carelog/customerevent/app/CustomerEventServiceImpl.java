@@ -1,5 +1,9 @@
 package carelog.carelog.customerevent.app;
 
+import carelog.carelog.common.idempotency.IdempotencyFingerprint;
+import carelog.carelog.common.idempotency.IdempotencyOperation;
+import carelog.carelog.common.idempotency.IdempotencyScope;
+import carelog.carelog.common.idempotency.IdempotentCreateExecutor;
 import carelog.carelog.common.web.exception.CustomException;
 import carelog.carelog.common.web.exception.ExceptionStatus;
 import carelog.carelog.customerevent.domain.CustomerEvent;
@@ -14,6 +18,7 @@ import carelog.carelog.user.domain.UserRole;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
@@ -31,38 +36,66 @@ public class CustomerEventServiceImpl implements CustomerEventService {
 
     private final CustomerEventRepository customerEventRepository;
     private final UserRepository userRepository;
+    private final IdempotentCreateExecutor idempotentCreateExecutor;
 
+    /**
+     * 고객 이벤트 생성은 Idempotency-Key 범위 안에서 한 번만 실제 생성된다.
+     * 본문 검증과 파싱은 쓰기 전에 끝내 실패 시 키가 남지 않게 한다.
+     */
+    // 클래스 기본 readOnly 트랜잭션에 합류하면 INSERT가 거부된다. 쓰기 트랜잭션은 실행기가 직접 연다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @Override
-    @Transactional
-    public CustomerEventResponse create(UUID organizationId, CustomerEventCreateRequest request) {
+    public CustomerEventResponse create(IdempotencyScope scope, CustomerEventCreateRequest request) {
+        UUID organizationId = scope.organizationId();
         requireOrganizationId(organizationId);
         if (request == null || request.customerId() == null) {
             throw invalidEvent();
         }
 
-        User customer = findCustomer(organizationId, request.customerId());
         CustomerEventStatus status = parseStatus(request.status());
-        CustomerEvent event = switch (status) {
+        OffsetDateTime scheduledAt = null;
+        OffsetDateTime occurredAt = null;
+        switch (status) {
             case PLANNED -> {
                 if (request.occurredAt() != null) {
                     throw invalidEvent();
                 }
-                yield CustomerEvent.createPlanned(
-                        customer, parseRequiredTime(request.scheduledAt()),
-                        request.descriptor(), request.note());
+                scheduledAt = parseRequiredTime(request.scheduledAt());
             }
             case OCCURRED -> {
                 if (request.scheduledAt() != null) {
                     throw invalidEvent();
                 }
-                yield CustomerEvent.createOccurred(
-                        customer, parseRequiredTime(request.occurredAt()),
-                        request.descriptor(), request.note());
+                occurredAt = parseRequiredTime(request.occurredAt());
             }
             case CANCELLED -> throw invalidEvent();
-        };
-        event.assignOrganization(organizationId);
-        return CustomerEventResponse.from(customerEventRepository.save(event));
+        }
+
+        String fingerprint = IdempotencyFingerprint.calculate(
+                IdempotencyOperation.CUSTOMER_EVENT_CREATE,
+                request.customerId().toString(),
+                status.name(),
+                IdempotencyFingerprint.canonicalTime(scheduledAt),
+                IdempotencyFingerprint.canonicalTime(occurredAt),
+                request.descriptor(),
+                request.note());
+
+        OffsetDateTime finalScheduledAt = scheduledAt;
+        OffsetDateTime finalOccurredAt = occurredAt;
+        return idempotentCreateExecutor.execute(
+                scope,
+                fingerprint,
+                () -> {
+                    User customer = findCustomer(organizationId, request.customerId());
+                    CustomerEvent event = status == CustomerEventStatus.PLANNED
+                            ? CustomerEvent.createPlanned(customer, finalScheduledAt, request.descriptor(), request.note())
+                            : CustomerEvent.createOccurred(customer, finalOccurredAt, request.descriptor(), request.note());
+                    event.assignOrganization(organizationId);
+                    CustomerEvent saved = customerEventRepository.save(event);
+                    return new IdempotentCreateExecutor.Created<>(
+                            saved.getPublicId(), CustomerEventResponse.from(saved));
+                },
+                eventId -> CustomerEventResponse.from(findEvent(organizationId, eventId)));
     }
 
     @Override

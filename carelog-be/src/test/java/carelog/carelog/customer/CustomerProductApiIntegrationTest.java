@@ -85,8 +85,7 @@ class CustomerProductApiIntegrationTest {
         User customerB = saveCustomer(organizationB, "B 고객");
 
         // A MANAGER: create owner는 body가 아니라 Principal organization이다.
-        String createResponse = mockMvc.perform(withManager(
-                        post("/users/customers"), organizationA)
+        String createResponse = mockMvc.perform(withManager(post("/users/customers"), organizationA).header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
