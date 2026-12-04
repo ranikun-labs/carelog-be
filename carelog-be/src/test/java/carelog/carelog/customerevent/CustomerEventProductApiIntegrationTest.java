@@ -58,7 +58,7 @@ class CustomerEventProductApiIntegrationTest {
         User customerA = saveCustomer(organizationA, "A 고객");
         User customerB = saveCustomer(organizationA, "B 고객");
 
-        mockMvc.perform(withManager(post("/customer-events"), organizationA)
+        mockMvc.perform(withManager(post("/customer-events"), organizationA).header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -69,7 +69,7 @@ class CustomerEventProductApiIntegrationTest {
                                 """.formatted(customerB.getPublicId())))
                 .andExpect(status().isCreated());
 
-        String createBody = mockMvc.perform(withManager(post("/customer-events"), organizationA)
+        String createBody = mockMvc.perform(withManager(post("/customer-events"), organizationA).header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -210,14 +210,14 @@ class CustomerEventProductApiIntegrationTest {
         UUID organizationId = UUID.randomUUID();
         User customer = saveCustomer(organizationId, "본문 검증 고객");
 
-        mockMvc.perform(withManager(post("/customer-events"), organizationId)
+        mockMvc.perform(withManager(post("/customer-events"), organizationId).header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("null"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.status").value(400))
                 .andExpect(jsonPath("$.message").isNotEmpty());
 
-        String createBody = mockMvc.perform(withManager(post("/customer-events"), organizationId)
+        String createBody = mockMvc.perform(withManager(post("/customer-events"), organizationId).header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -268,7 +268,7 @@ class CustomerEventProductApiIntegrationTest {
                 .andExpect(jsonPath("$.status").value(400))
                 .andExpect(jsonPath("$.message").isNotEmpty());
 
-        mockMvc.perform(withManager(post("/customer-events"), organizationId)
+        mockMvc.perform(withManager(post("/customer-events"), organizationId).header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{"))
                 .andExpect(status().isBadRequest())
@@ -282,7 +282,7 @@ class CustomerEventProductApiIntegrationTest {
         UUID organizationId = UUID.randomUUID();
         User customer = saveCustomer(organizationId, "생명주기 고객");
 
-        mockMvc.perform(withManager(post("/customer-events"), organizationId)
+        mockMvc.perform(withManager(post("/customer-events"), organizationId).header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -296,7 +296,7 @@ class CustomerEventProductApiIntegrationTest {
                 .andExpect(jsonPath("$.data.scheduledAt").doesNotExist())
                 .andExpect(jsonPath("$.data.occurredAt").value("2026-08-20T09:30:00+09:00"));
 
-        String plannedBody = mockMvc.perform(withManager(post("/customer-events"), organizationId)
+        String plannedBody = mockMvc.perform(withManager(post("/customer-events"), organizationId).header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -334,7 +334,7 @@ class CustomerEventProductApiIntegrationTest {
         UUID organizationB = UUID.randomUUID();
         User foreignCustomer = saveCustomer(organizationB, "외부 조직 고객");
 
-        mockMvc.perform(withManager(post("/customer-events"), organizationA)
+        mockMvc.perform(withManager(post("/customer-events"), organizationA).header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -345,7 +345,7 @@ class CustomerEventProductApiIntegrationTest {
                                 """.formatted(foreignCustomer.getPublicId())))
                 .andExpect(status().isNotFound());
 
-        String foreignEventBody = mockMvc.perform(withManager(post("/customer-events"), organizationB)
+        String foreignEventBody = mockMvc.perform(withManager(post("/customer-events"), organizationB).header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
