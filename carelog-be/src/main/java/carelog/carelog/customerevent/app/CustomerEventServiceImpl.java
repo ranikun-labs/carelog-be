@@ -18,6 +18,7 @@ import carelog.carelog.user.domain.UserRole;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
@@ -41,6 +42,8 @@ public class CustomerEventServiceImpl implements CustomerEventService {
      * 고객 이벤트 생성은 Idempotency-Key 범위 안에서 한 번만 실제 생성된다.
      * 본문 검증과 파싱은 쓰기 전에 끝내 실패 시 키가 남지 않게 한다.
      */
+    // 클래스 기본 readOnly 트랜잭션에 합류하면 INSERT가 거부된다. 쓰기 트랜잭션은 실행기가 직접 연다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @Override
     public CustomerEventResponse create(IdempotencyScope scope, CustomerEventCreateRequest request) {
         UUID organizationId = scope.organizationId();

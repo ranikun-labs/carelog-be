@@ -14,6 +14,7 @@ import carelog.carelog.user.domain.UserRepository;
 import carelog.carelog.user.domain.UserRole;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
@@ -31,6 +32,8 @@ public class CustomerServiceImpl implements CustomerService {
      * 고객 생성은 Idempotency-Key 범위 안에서 한 번만 실제 생성된다.
      * 검증 실패는 쓰기 전에 던져지므로 키가 남지 않는다.
      */
+    // 클래스 기본 readOnly 트랜잭션에 합류하면 INSERT가 거부된다. 쓰기 트랜잭션은 실행기가 직접 연다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @Override
     public CustomerResponse create(CustomerCreateRequest request, IdempotencyScope scope) {
         UUID organizationId = scope.organizationId();
