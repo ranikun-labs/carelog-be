@@ -4,6 +4,8 @@ import carelog.carelog.auth.web.JwtAccessDeniedHandler;
 import carelog.carelog.auth.web.JwtAuthenticationEntryPoint;
 import carelog.carelog.common.config.ClockConfig;
 import carelog.carelog.common.config.SecurityConfig;
+import carelog.carelog.common.idempotency.IdempotencyKeyValidator;
+import carelog.carelog.common.idempotency.IdempotencyScope;
 import carelog.carelog.common.web.exception.GlobalExceptionHandler;
 import carelog.carelog.customer.app.CustomerService;
 import carelog.carelog.customer.web.dto.CustomerResponse;
@@ -21,6 +23,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -37,6 +40,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import({
         SecurityConfig.class,
         ClockConfig.class,
+        IdempotencyKeyValidator.class,
         GlobalExceptionHandler.class,
         JwtAuthenticationEntryPoint.class,
         JwtAccessDeniedHandler.class
@@ -56,10 +60,11 @@ class CustomerControllerTest {
     void create_returnsProductCustomerContractOnly() throws Exception {
         UUID organizationId = UUID.randomUUID();
         UUID publicId = UUID.randomUUID();
-        when(customerService.create(any(), eq(organizationId)))
+        when(customerService.create(any(), any(IdempotencyScope.class)))
                 .thenReturn(new CustomerResponse(publicId, "고객 A", "메모"));
 
         mockMvc.perform(withManager(post("/users/customers"), organizationId)
+                        .header("Idempotency-Key", "ctrl-key-1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -80,7 +85,21 @@ class CustomerControllerTest {
                 .andExpect(jsonPath("$.data.organizationId").doesNotExist())
                 .andExpect(jsonPath("$.data.internalId").doesNotExist());
 
-        verify(customerService).create(any(), eq(organizationId));
+        verify(customerService).create(any(), argThat(scope ->
+                organizationId.equals(scope.organizationId()) && "ctrl-key-1".equals(scope.key())));
+    }
+
+    @Test
+    @DisplayName("Idempotency-Key 헤더가 없으면 400이고 service를 호출하지 않는다")
+    void create_withoutIdempotencyKey_isBadRequest() throws Exception {
+        UUID organizationId = UUID.randomUUID();
+
+        mockMvc.perform(withManager(post("/users/customers"), organizationId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"displayName\": \"고객 A\"}"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(customerService);
     }
 
     @Test

@@ -1,5 +1,6 @@
 package carelog.carelog.customerevent.app;
 
+import carelog.carelog.common.idempotency.IdempotencyScope;
 import carelog.carelog.customerevent.web.dto.CustomerEventCreateRequest;
 import carelog.carelog.customerevent.web.dto.CustomerEventResponse;
 import carelog.carelog.customerevent.web.dto.CustomerEventUpdateRequest;
@@ -10,7 +11,7 @@ import java.util.UUID;
 
 public interface CustomerEventService {
 
-    CustomerEventResponse create(UUID organizationId, CustomerEventCreateRequest request);
+    CustomerEventResponse create(IdempotencyScope scope, CustomerEventCreateRequest request);
 
     CustomerEventResponse findById(UUID organizationId, UUID eventId);
 
