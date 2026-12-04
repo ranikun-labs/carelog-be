@@ -175,10 +175,11 @@ class IdempotentCreateIntegrationTest {
         UUID organization = UUID.randomUUID();
         String key = "cust-" + UUID.randomUUID();
         doThrow(new IllegalStateException("simulated failure before commit"))
-                .doCallRealMethod()
                 .when(idempotencyRecordRepository).saveAndFlush(any());
 
         createCustomer(organization, key, CUSTOMER_BODY).andExpect(status().isInternalServerError());
+        // Spring Data 프록시는 doCallRealMethod를 쓸 수 없어 스텁을 지워 실제 위임으로 되돌린다.
+        org.mockito.Mockito.reset(idempotencyRecordRepository);
         assertThat(countCustomers(organization)).isZero();
         assertThat(countKeyRecords(organization)).isZero();
 
