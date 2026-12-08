@@ -98,6 +98,12 @@ jobs:
             --tests 'carelog.carelog.customer.CustomerProductApiIntegrationTest' \
             --tests 'carelog.carelog.customerevent.CustomerEventProductApiIntegrationTest' \
             --tests 'carelog.carelog.user.app.projection.ExternalManagerProjectionIntegrationTest' \
+            --tests 'carelog.carelog.idempotency.IdempotentCreateIntegrationTest' \
+            --tests 'carelog.carelog.common.idempotency.*' \
+            --tests 'carelog.carelog.migration.IdentityFoundationMigrationTest' \
+            --tests 'carelog.carelog.customerevent.CustomerEventConcurrencyIntegrationTest' \
+            --tests 'carelog.carelog.customer.app.CustomerServiceImplTest' \
+            --tests 'carelog.carelog.customer.web.CustomerControllerTest' \
             --no-daemon --stacktrace --console=plain
 
       - name: Run dedicated RPL-64 FE HTTP/PostgreSQL integration tests

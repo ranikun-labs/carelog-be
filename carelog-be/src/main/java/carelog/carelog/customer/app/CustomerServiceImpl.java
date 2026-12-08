@@ -36,6 +36,7 @@ public class CustomerServiceImpl implements CustomerService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @Override
     public CustomerResponse create(CustomerCreateRequest request, IdempotencyScope scope) {
+        // 주의: 조직 필터(TenantAspect)는 멱등 실행기 트랜잭션에 적용되지 않으므로, 이 경로는 organizationId 명시 조건에 의존한다.
         UUID organizationId = scope.organizationId();
         requireOrganizationId(organizationId);
         validateDisplayName(request.displayName());
