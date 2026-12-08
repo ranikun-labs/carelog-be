@@ -1,0 +1,35 @@
+name: Carelog migration PR checks
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - carelog-be/src/main/resources/db/migration/**
+      - scripts/ci/check-migrations.sh
+      - scripts/ci/test-check-migrations.sh
+      - .github/workflows/migration-pr-checks.yml
+
+permissions:
+  contents: read
+
+jobs:
+  migration-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out exact PR source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source SHA
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Self-test migration checker
+        run: bash scripts/ci/test-check-migrations.sh
+      - name: Check PR migration files
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash scripts/ci/check-migrations.sh "$BASE_SHA" HEAD
