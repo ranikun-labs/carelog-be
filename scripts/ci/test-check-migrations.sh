@@ -72,6 +72,14 @@ s_approve_nokey() { printf -- '-- destructive-approved: 사유만\nDROP TABLE t1
 s_block_comment() { printf '/* DROP TABLE x; */ CREATE TABLE z (id int);\n' > "$MIGRATION_DIR/V11__block.sql"; }
 s_non_sql()       { printf 'notes\n' > "$MIGRATION_DIR/README.md"; }
 s_modify_other()  { printf 'x\n' > "$tmp/outside.txt"; mkdir -p docs && cp "$tmp/outside.txt" docs/note.txt; }
+s_nested_dup()    { printf 'SELECT 1;\n' > "$MIGRATION_DIR/V11__a.sql"; mkdir -p "$MIGRATION_DIR/hotfix"; printf 'SELECT 2;\n' > "$MIGRATION_DIR/hotfix/V11__b.sql"; }
+s_nested_badname(){ mkdir -p "$MIGRATION_DIR/hotfix"; printf 'SELECT 1;\n' > "$MIGRATION_DIR/hotfix/V11-bad.sql"; }
+s_nested_valid()  { mkdir -p "$MIGRATION_DIR/hotfix"; printf 'SELECT 1;\n' > "$MIGRATION_DIR/hotfix/V12__ok.sql"; }
+s_upper_ext()     { printf 'SELECT 1;\n' > "$MIGRATION_DIR/V11__add.SQL"; }
+s_quoted_slash()  { printf "INSERT INTO t VALUES ('/*');\nDROP TABLE t;\n" > "$MIGRATION_DIR/V11__quoted_slash.sql"; }
+s_quoted_dash()   { printf "INSERT INTO t VALUES ('--'); DROP TABLE t;\n" > "$MIGRATION_DIR/V11__quoted_dash.sql"; }
+s_unclosed_block(){ printf '/* open\nCREATE TABLE q (id int);\n' > "$MIGRATION_DIR/V11__unclosed.sql"; }
+s_quoted_ok()     { printf "INSERT INTO t VALUES ('/* not a comment');\nINSERT INTO t VALUES ('it''s -- x');\nCREATE TABLE r (id int);\n" > "$MIGRATION_DIR/V11__quoted_ok.sql"; }
 
 run_case ok_new_v11            PASS s_ok_new
 run_case modify_base_v2       FAIL s_modify_base "수정·삭제"
@@ -90,6 +98,14 @@ run_case approval_without_key FAIL s_approve_nokey "파괴적"
 run_case block_comment_pass   PASS s_block_comment
 run_case non_sql_ignored      PASS s_non_sql
 run_case other_path_pass      PASS s_modify_other
+run_case nested_dup_v11       FAIL s_nested_dup "하위 폴더"
+run_case nested_bad_name      FAIL s_nested_badname "하위 폴더"
+run_case nested_valid_name    FAIL s_nested_valid "하위 폴더"
+run_case upper_ext_sql        FAIL s_upper_ext "파일명 형식"
+run_case quoted_slash_then_drop FAIL s_quoted_slash "파괴적"
+run_case quoted_dash_then_drop  FAIL s_quoted_dash "파괴적"
+run_case unclosed_block_comment FAIL s_unclosed_block "닫히지"
+run_case quoted_comment_chars_pass PASS s_quoted_ok
 
 echo "RESULT: passed=$passed failed=$failed"
 if ((failed > 0)); then exit 1; fi
