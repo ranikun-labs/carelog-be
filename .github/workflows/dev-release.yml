@@ -1,6 +1,8 @@
 name: Carelog DEV release
 
 on:
+  push:
+    branches: [dev]
   workflow_dispatch:
     inputs:
       deploy_enabled:
@@ -10,6 +12,11 @@ on:
         required: true
 
 permissions: {}
+
+# 같은 그룹에서 실행 중인 run은 끝까지 기다린다(cancel-in-progress false). 중간 pending run은 최신 push로 대체된다.
+concurrency:
+  group: carelog-dev-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -39,7 +46,7 @@ jobs:
   # RPL-387: DEV migrations run before publish/deploy. Build job pushes the per-commit Flyway image (publish env),
   # run job takes a snapshot, runs migrate then validate as ECS one-off tasks (deploy env). Fail-closed.
   migrate-build:
-    if: ${{ inputs.deploy_enabled && github.repository == 'ranikun-labs/carelog-be' && github.ref == 'refs/heads/dev' }}
+    if: ${{ (github.event_name == 'push' || inputs.deploy_enabled) && github.repository == 'ranikun-labs/carelog-be' && github.ref == 'refs/heads/dev' }}
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -99,7 +106,7 @@ jobs:
           echo "image=$registry/$REPOSITORY@$digest" >> "$GITHUB_OUTPUT"
 
   migrate-run:
-    if: ${{ inputs.deploy_enabled && github.repository == 'ranikun-labs/carelog-be' && github.ref == 'refs/heads/dev' }}
+    if: ${{ (github.event_name == 'push' || inputs.deploy_enabled) && github.repository == 'ranikun-labs/carelog-be' && github.ref == 'refs/heads/dev' }}
     needs: [test, migrate-build]
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -185,7 +192,7 @@ jobs:
   release:
     needs: [test, migrate-run]
     # Fail-closed: publish runs only if the migration gate passed, or when no migration is requested (publish-only).
-    if: ${{ !cancelled() && needs.test.result == 'success' && (inputs.deploy_enabled != true || needs.migrate-run.result == 'success') }}
+    if: ${{ !cancelled() && needs.test.result == 'success' && (!(github.event_name == 'push' || inputs.deploy_enabled) || needs.migrate-run.result == 'success') }}
     permissions:
       contents: read
       id-token: write
@@ -194,7 +201,8 @@ jobs:
       service: carelog
       dockerfile: carelog-be/Dockerfile
       context: .
-      deploy_enabled: ${{ inputs.deploy_enabled }}
+      # push 실행은 자동 배포(기본 true), workflow_dispatch는 입력값 사용. push에는 inputs가 비어 있으므로 event 조건을 먼저 본다.
+      deploy_enabled: ${{ github.event_name == 'push' || inputs.deploy_enabled }}
       test_sha: ${{ github.sha }}
       # Stale-commit check: this run deploys only if dev is still at the tested SHA.
       deploy_ref: dev
