@@ -90,7 +90,7 @@ jobs:
           tag="migrate-${GITHUB_SHA}-${RUN_ID}-${RUN_ATTEMPT}"
           mkdir -p "$RUNNER_TEMP/migrate-ctx/sql"
           cp carelog-be/src/main/resources/db/migration/V*.sql "$RUNNER_TEMP/migrate-ctx/sql/"
-          printf 'FROM flyway/flyway:10.20.1\nCOPY sql/ /flyway/sql/\n' > "$RUNNER_TEMP/migrate-ctx/Dockerfile"
+          printf 'FROM flyway/flyway@sha256:90b1598d165bb4b77e33c449f4a940ab5334b2e5df3788d04e60ec54281f2a62\nCOPY sql/ /flyway/sql/\n' > "$RUNNER_TEMP/migrate-ctx/Dockerfile"
           aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$registry"
           docker build --tag "$registry/$REPOSITORY:$tag" "$RUNNER_TEMP/migrate-ctx"
           docker push "$registry/$REPOSITORY:$tag"
@@ -164,14 +164,22 @@ jobs:
 
   release:
     needs: [test, migrate-run]
-    if: ${{ always() && needs.test.result == 'success' && (needs.migrate-run.result == 'success' || needs.migrate-run.result == 'skipped') }}
+    # Fail-closed: publish runs only if the migration gate passed, or when no migration is requested (publish-only).
+    if: ${{ always() && needs.test.result == 'success' && (inputs.deploy_enabled != true || needs.migrate-run.result == 'success') }}
     permissions:
       contents: read
       id-token: write
-    uses: ranikun-labs/platform-infra/.github/workflows/dev-ecs-release.yml@fdeb22805d9f26779073dc68c6f0a9a166ccb884
+    uses: ranikun-labs/platform-infra/.github/workflows/dev-ecs-release.yml@a38807ae3e2f7e634c40b9b71b643d2068406293
     with:
       service: carelog
       dockerfile: carelog-be/Dockerfile
       context: .
       deploy_enabled: ${{ inputs.deploy_enabled }}
       test_sha: ${{ github.sha }}
+      # Stale-commit check: this run deploys only if dev is still at the tested SHA.
+      deploy_ref: dev
+      # Operator-confirmed applied migration SHA (repository variable, set by Owner after running V10 manually).
+      # Empty or unreachable value skips the deploy (publish still runs); it does not fail the run.
+      db_applied_sha: ${{ vars.DB_APPLIED_SHA_CARELOG }}
+      # Repo-root paths of Carelog Flyway migrations (Dockerfile context is the repo root).
+      migration_path_regex: '^carelog-be/src/main/resources/db/migration/'
