@@ -160,7 +160,8 @@ jobs:
           [[ "$schema" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || { echo "Migration blocked: FLYWAY_SCHEMAS missing in the task definition" >&2; exit 1; }
           rev=$(aws ecs register-task-definition --cli-input-json "file://$RUNNER_TEMP/migrate-td.json" --query taskDefinition.taskDefinitionArn --output text)
           [[ "$rev" == "arn:aws:ecs:$REGION:$ACCOUNT:task-definition/$MIGRATE_FAMILY:"* ]] || { echo "Migration blocked: unexpected revision ARN" >&2; exit 1; }
-          net="awsvpcConfiguration={subnets=[${MIGRATE_SUBNETS}],securityGroups=[${MIGRATE_SG}],assignPublicIp=DISABLED}"
+          # 마이그레이션 서브넷은 공개 서브넷(IGW만, NAT 없음)이라 ECR 이미지 pull과 Secrets Manager 접근에 공인 IP가 필요하다. 인바운드는 보안 그룹으로 막는다.
+          net="awsvpcConfiguration={subnets=[${MIGRATE_SUBNETS}],securityGroups=[${MIGRATE_SG}],assignPublicIp=ENABLED}"
           POLL_MAX=120   # 120 x 15s = 30 minutes. On timeout the task is NOT stopped (see PR body runbook).
           LAST_TASK=""
           wait_stopped() {
