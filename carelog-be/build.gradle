@@ -99,7 +99,7 @@ tasks.register('rpl64FeHttpTest', Test) {
     doFirst {
         def configuredFrontendRoot = System.getenv('CARELOG_FE_ROOT')
         if (configuredFrontendRoot == null || configuredFrontendRoot.isBlank()) {
-            throw new GradleException('RPL-64 requires CARELOG_FE_ROOT pointing to the pinned Carelog FE checkout at 190c70564df5261b9a711b8e23cd7b457bbccbc9.')
+            throw new GradleException('RPL-64 requires CARELOG_FE_ROOT pointing to the pinned Carelog FE checkout at 8bd0f1d4ddc821646eb7628f921079df0d4fdd72.')
         }
 
         def frontendRoot = file(configuredFrontendRoot).canonicalFile
@@ -110,7 +110,7 @@ tasks.register('rpl64FeHttpTest', Test) {
             throw new GradleException("RPL-64 FE dependencies are missing under ${frontendRoot}; run pnpm install for the pinned checkout.")
         }
 
-        def expectedFrontendSha = '190c70564df5261b9a711b8e23cd7b457bbccbc9'
+        def expectedFrontendSha = '8bd0f1d4ddc821646eb7628f921079df0d4fdd72'
         def gitProcess = new ProcessBuilder('git', '-C', frontendRoot.absolutePath, 'rev-parse', 'HEAD')
                 .redirectErrorStream(true)
                 .start()

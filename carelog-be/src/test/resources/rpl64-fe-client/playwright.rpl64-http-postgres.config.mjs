@@ -10,7 +10,7 @@ if (!frontendRoot || !backendTarget) {
   throw new Error('The RPL-64 HTTP/PostgreSQL test requires frontend and backend loopback targets.');
 }
 
-const expectedFrontendSha = '190c70564df5261b9a711b8e23cd7b457bbccbc9';
+const expectedFrontendSha = '8bd0f1d4ddc821646eb7628f921079df0d4fdd72';
 let actualFrontendSha;
 try {
   actualFrontendSha = execFileSync('git', ['-C', frontendRoot, 'rev-parse', 'HEAD'], {
