@@ -102,7 +102,7 @@ jobs:
     if: ${{ inputs.deploy_enabled && github.repository == 'ranikun-labs/carelog-be' && github.ref == 'refs/heads/dev' }}
     needs: [test, migrate-build]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     environment: dev-carelog-deploy
     concurrency:
       group: dev-carelog-db-migrate
@@ -142,22 +142,53 @@ jobs:
             || { echo "Migration blocked: cluster, subnet, SG or image is missing or malformed" >&2; exit 1; }
           # Copy the family's latest revision and replace only the image. Never run the bare family revision.
           task=$(aws ecs describe-task-definition --task-definition "$MIGRATE_FAMILY" --query taskDefinition --output json)
+          # with_entries drops null keys (e.g. taskRoleArn when the family has no task role): RegisterTaskDefinition rejects nulls.
           jq --arg image "$MIGRATE_IMAGE" '{family, taskRoleArn, executionRoleArn, networkMode, containerDefinitions,
-              requiresCompatibilities, cpu, memory} | .containerDefinitions |= map(.image = $image)' <<<"$task" > "$RUNNER_TEMP/migrate-td.json"
+              requiresCompatibilities, cpu, memory} | with_entries(select(.value != null))
+              | .containerDefinitions |= map(.image = $image)' <<<"$task" > "$RUNNER_TEMP/migrate-td.json"
+          jq -e 'to_entries | all(.value != null)' "$RUNNER_TEMP/migrate-td.json" >/dev/null \
+            || { echo "Migration blocked: null value left in the task definition payload" >&2; exit 1; }
+          # The schema comes from the Terraform-owned task definition (single source), not from a second variable.
+          schema=$(jq -r '[.containerDefinitions[0].environment[] | select(.name == "FLYWAY_SCHEMAS") | .value] | first // ""' "$RUNNER_TEMP/migrate-td.json")
+          [[ "$schema" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || { echo "Migration blocked: FLYWAY_SCHEMAS missing in the task definition" >&2; exit 1; }
           rev=$(aws ecs register-task-definition --cli-input-json "file://$RUNNER_TEMP/migrate-td.json" --query taskDefinition.taskDefinitionArn --output text)
           [[ "$rev" == "arn:aws:ecs:$REGION:$ACCOUNT:task-definition/$MIGRATE_FAMILY:"* ]] || { echo "Migration blocked: unexpected revision ARN" >&2; exit 1; }
           net="awsvpcConfiguration={subnets=[${MIGRATE_SUBNETS}],securityGroups=[${MIGRATE_SG}],assignPublicIp=DISABLED}"
+          POLL_MAX=120   # 120 x 15s = 30 minutes. On timeout the task is NOT stopped (see PR body runbook).
+          LAST_TASK=""
+          wait_stopped() {
+            local arn=$1 i status
+            for ((i = 0; i < POLL_MAX; i++)); do
+              status=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$arn" --query 'tasks[0].lastStatus' --output text)
+              [[ "$status" == STOPPED ]] && return 0
+              sleep 15
+            done
+            echo "Migration timed out after 30 minutes; task $arn is still running and was NOT stopped. Check it manually." >&2
+            return 1
+          }
           run_one() {
             local cmd=$1 arn code
             arn=$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$rev" --launch-type FARGATE \
               --network-configuration "$net" --overrides "{\"containerOverrides\":[{\"name\":\"flyway\",\"command\":[\"$cmd\"]}]}" \
               --query 'tasks[0].taskArn' --output text)
             [[ "$arn" == arn:aws:ecs:* ]] || { echo "Migration blocked: run-task did not start ($cmd)" >&2; return 1; }
-            aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$arn"
+            LAST_TASK=$arn
+            wait_stopped "$arn" || return 1
             code=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$arn" --query 'tasks[0].containers[?name==`flyway`].exitCode | [0]' --output text)
             echo "flyway $cmd exit=$code"
             [[ "$code" == 0 ]] || { echo "Migration failed: flyway $cmd exit=$code (see CloudWatch /ecs/$MIGRATE_FAMILY)" >&2; return 1; }
           }
+          # Pre-check (fail-closed): the schema history must exist in $schema with at least one successful version >= 1.
+          # Flyway info writes JSON to CloudWatch; the stream name is flyway/flyway/<task-id>.
+          run_one info
+          task_id=${LAST_TASK##*/}
+          aws logs get-log-events --log-group-name "/ecs/$MIGRATE_FAMILY" --log-stream-name "flyway/flyway/$task_id" --output json \
+            | jq -r '.events[].message' > "$RUNNER_TEMP/info.log"
+          info_json=$(grep -m1 '^{' "$RUNNER_TEMP/info.log" || true)
+          jq -e '(.schemaVersion != null) and ((.schemaVersion | tonumber) >= 1)
+                 and (([.migrations[]? | select(.state == "Success")] | length) >= 1)' <<<"$info_json" >/dev/null \
+            || { echo "Migration blocked: pre-check failed. schema history for $schema is missing or has no successful version" >&2; exit 1; }
+          echo "Pre-check passed: schema $schema has an applied history (schemaVersion $(jq -r .schemaVersion <<<"$info_json"))."
           if [[ "$MIGRATE_PENDING" != false ]]; then run_one migrate; else echo "No migration files changed since the applied SHA; migrate skipped."; fi
           # Post-check always runs: validate fails on any pending or failed migration (fail-closed).
           run_one validate
@@ -165,7 +196,7 @@ jobs:
   release:
     needs: [test, migrate-run]
     # Fail-closed: publish runs only if the migration gate passed, or when no migration is requested (publish-only).
-    if: ${{ always() && needs.test.result == 'success' && (inputs.deploy_enabled != true || needs.migrate-run.result == 'success') }}
+    if: ${{ !cancelled() && needs.test.result == 'success' && (inputs.deploy_enabled != true || needs.migrate-run.result == 'success') }}
     permissions:
       contents: read
       id-token: write
