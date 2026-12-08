@@ -55,6 +55,10 @@ run_case() {
 }
 
 # ---- 설정 함수 ----
+s_split_block()   { printf 'DROP /* c */ TABLE t;\n' > "$MIGRATION_DIR/V11__split_block.sql"; }
+s_split_nospace() { printf 'DROP/**/TABLE t;\n' > "$MIGRATION_DIR/V11__split_nospace.sql"; }
+s_split_line()    { printf 'DROP -- c\nTABLE t;\n' > "$MIGRATION_DIR/V11__split_line.sql"; }
+s_nul_byte()      { printf 'SELECT 1;\n\000DROP TABLE t;\n' > "$MIGRATION_DIR/V11__nul.sql"; }
 s_ok_new()        { printf 'CREATE TABLE n11 (id bigint);\n' > "$MIGRATION_DIR/V11__add_n11.sql"; }
 s_modify_base()   { printf -- '-- changed\n' >> "$MIGRATION_DIR/V2__base_2.sql"; }
 s_delete_base()   { rm "$MIGRATION_DIR/V2__base_2.sql"; }
@@ -116,6 +120,10 @@ run_case reviewer_e_string_fail      FAIL s_escape_string "파괴적"
 run_case reviewer_dollar_tagged_fail FAIL s_dollar_tagged "파괴적"
 run_case do_block_no_destructive_pass PASS s_do_block_ok
 run_case approved_with_quoted_drop_pass PASS s_approved_quoted
+run_case reviewer_split_block_fail   FAIL s_split_block "파괴적"
+run_case reviewer_split_nospace_fail FAIL s_split_nospace "파괴적"
+run_case reviewer_split_line_fail    FAIL s_split_line "파괴적"
+run_case reviewer_nul_byte_fail      FAIL s_nul_byte "NUL"
 
 echo "RESULT: passed=$passed failed=$failed"
 if ((failed > 0)); then exit 1; fi
