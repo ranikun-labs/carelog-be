@@ -80,6 +80,11 @@ s_quoted_slash()  { printf "INSERT INTO t VALUES ('/*');\nDROP TABLE t;\n" > "$M
 s_quoted_dash()   { printf "INSERT INTO t VALUES ('--'); DROP TABLE t;\n" > "$MIGRATION_DIR/V11__quoted_dash.sql"; }
 s_unclosed_block(){ printf '/* open\nCREATE TABLE q (id int);\n' > "$MIGRATION_DIR/V11__unclosed.sql"; }
 s_quoted_ok()     { printf "INSERT INTO t VALUES ('/* not a comment');\nINSERT INTO t VALUES ('it''s -- x');\nCREATE TABLE r (id int);\n" > "$MIGRATION_DIR/V11__quoted_ok.sql"; }
+s_dollar_quote()  { printf 'INSERT INTO t VALUES ($$it'"'"'s$$, '"'"'--'"'"'); DROP TABLE t;\n' > "$MIGRATION_DIR/V11__dollar1.sql"; }
+s_escape_string() { printf "INSERT INTO t VALUES (E'a\\\\'-- x'); DROP TABLE t;\n" > "$MIGRATION_DIR/V11__escape.sql"; }
+s_dollar_tagged() { printf 'INSERT INTO t VALUES ($$x$$, $$--$$); DROP TABLE t;\n' > "$MIGRATION_DIR/V11__dollar3.sql"; }
+s_do_block_ok()   { printf "DO \$\$ BEGIN RAISE NOTICE 'x'; END \$\$;\n" > "$MIGRATION_DIR/V11__do_block.sql"; }
+s_approved_quoted(){ printf -- '-- destructive-approved: RPL-387 테스트 데이터 정리\nINSERT INTO t VALUES ($$x$$, $$--$$); DROP TABLE t;\n' > "$MIGRATION_DIR/V11__approved_q.sql"; }
 
 run_case ok_new_v11            PASS s_ok_new
 run_case modify_base_v2       FAIL s_modify_base "수정·삭제"
@@ -92,10 +97,10 @@ run_case out_of_order         FAIL s_out_of_order "outOfOrder"
 run_case destructive_drop     FAIL s_drop_table "파괴적"
 run_case destructive_alter    FAIL s_alter_multi "파괴적"
 run_case destructive_delete   FAIL s_delete_multi "파괴적"
-run_case comment_only_pass    PASS s_comment_only
+run_case comment_only_fail    FAIL s_comment_only "파괴적"
 run_case approved_pass        PASS s_approved
 run_case approval_without_key FAIL s_approve_nokey "파괴적"
-run_case block_comment_pass   PASS s_block_comment
+run_case block_comment_fail   FAIL s_block_comment "파괴적"
 run_case non_sql_ignored      PASS s_non_sql
 run_case other_path_pass      PASS s_modify_other
 run_case nested_dup_v11       FAIL s_nested_dup "하위 폴더"
@@ -104,8 +109,13 @@ run_case nested_valid_name    FAIL s_nested_valid "하위 폴더"
 run_case upper_ext_sql        FAIL s_upper_ext "파일명 형식"
 run_case quoted_slash_then_drop FAIL s_quoted_slash "파괴적"
 run_case quoted_dash_then_drop  FAIL s_quoted_dash "파괴적"
-run_case unclosed_block_comment FAIL s_unclosed_block "닫히지"
-run_case quoted_comment_chars_pass PASS s_quoted_ok
+run_case unclosed_block_no_drop_pass PASS s_unclosed_block
+run_case quoted_no_destructive_pass  PASS s_quoted_ok
+run_case reviewer_dollar_quote_fail  FAIL s_dollar_quote "파괴적"
+run_case reviewer_e_string_fail      FAIL s_escape_string "파괴적"
+run_case reviewer_dollar_tagged_fail FAIL s_dollar_tagged "파괴적"
+run_case do_block_no_destructive_pass PASS s_do_block_ok
+run_case approved_with_quoted_drop_pass PASS s_approved_quoted
 
 echo "RESULT: passed=$passed failed=$failed"
 if ((failed > 0)); then exit 1; fi

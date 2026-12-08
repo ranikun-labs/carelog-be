@@ -13,11 +13,14 @@
 #      (기준은 merge-base: base가 PR 이후 앞으로 간 부분은 PR 변경으로 보지 않는다)
 #   2) head 안에서 같은 버전 번호가 2개 이상 없는가 (V10__a 와 V010__b 는 같은 버전)
 #   3) 파일명 형식이 맞는가 (V로 시작하거나 .sql로 끝나는 파일 전부), 새 V 파일 버전이 base 최대 버전보다 큰가
-#   4) 새로 추가된 V 파일에 파괴적 구문이 있으면 승인 주석이 있는가
-#      주석과 문자열 리터럴('...')을 구분해서 본다. 닫히지 않은 블록 주석은 실패다.
+#   4) 새로 추가된 V 파일 원문 전체(주석·문자열 포함, 대소문자 무시)에 파괴적 구문이 있으면
+#      '-- destructive-approved: <Jira 키> <사유>' 승인 줄이 있어야 한다. 승인 줄 자체는 검사에서 뺀다.
+#      주석과 문자열을 구분하지 않는 이유: SQL 문자열 문법(E'', $$ 달러 인용 등)을 파서 없이 정확히 따를 수 없다.
+#      놓치는 것(거짓 성공)보다 걸리는 것(안전 쪽 오탐)을 택한다. 오탐은 승인 줄로 푼다.
 #
 # 알려진 한계
 #   - 파괴적 구문 검사는 정규식이다. 목록에 없는 구문(DROP VIEW 등)은 잡지 못한다.
+#   - 승인 줄은 파일 단위다. 한 파일에 승인 줄이 있으면 그 파일의 파괴적 구문 검사 전체가 통과한다.
 #   - 버전 세그먼트는 18자리 이하만 지원한다 (그 이상은 실패 처리).
 set -euo pipefail
 export LC_ALL=C
@@ -83,43 +86,7 @@ version_of() {
   normalize_version "$ver"
 }
 
-# SQL 주석을 제거한다. 상태 기계로 처리한다.
-#  - 작은따옴표 문자열 안의 '--', '/*'는 주석이 아니다 ('' 이스케이프 포함, 줄을 넘어 유지)
-#  - -- 는 줄 끝까지 주석, /* */ 는 블록 주석 (줄을 넘을 수 있음)
-#  - 파일 끝에서 블록 주석이 닫히지 않았으면 종료 코드 3
-read -r -d '' STRIP_AWK <<'AWK' || true
-BEGIN { inb = 0; inq = 0 }
-{
-  line = $0; n = length(line); out = ""; i = 1
-  while (i <= n) {
-    c = substr(line, i, 1); c2 = substr(line, i, 2)
-    if (inb) {
-      if (c2 == "*/") { inb = 0; i += 2; out = out " " } else { i++ }
-      continue
-    }
-    if (inq) {
-      out = out c
-      if (c == "'") {
-        if (substr(line, i + 1, 1) == "'") { out = out "'"; i += 2; continue }
-        inq = 0
-      }
-      i++; continue
-    }
-    if (c == "'") { inq = 1; out = out c; i++; continue }
-    if (c2 == "--") break
-    if (c2 == "/*") { inb = 1; i += 2; continue }
-    out = out c; i++
-  }
-  print out
-}
-END { if (inb) exit 3 }
-AWK
-
-strip_sql_comments() {
-  awk "$STRIP_AWK"
-}
-
-# 주석이 제거된 SQL을 ';' 단위 문장으로 나누고 소문자로 바꾼다.
+# 승인 줄을 뺀 원문을 ';' 단위 문장으로 나누고 소문자로 바꾼다. 주석·문자열을 구분하지 않는다.
 split_statements() {
   tr '\n' ' ' | tr ';' '\n' | tr '[:upper:]' '[:lower:]'
 }
@@ -205,11 +172,9 @@ while IFS= read -r -d '' status && IFS= read -r -d '' path; do
     fail "$path" "새 버전 $nver 은(는) base 최대 버전 $base_max 보다 커야 합니다(outOfOrder 방지)"
   fi
   git show "$HEAD_REF:$path" > "$tmp/cur.sql"
-  if ! strip_sql_comments < "$tmp/cur.sql" > "$tmp/stripped.sql"; then
-    fail "$path" "닫히지 않은 블록 주석(/* ...)이 있어 파괴적 구문 검사를 끝낼 수 없습니다"
-    continue
-  fi
-  hits=$(split_statements < "$tmp/stripped.sql" | grep -E "$DESTRUCTIVE_RE" || true)
+  # 승인 줄만 검사에서 빼고, 나머지 원문 전체를 본다 (주석·문자열 포함)
+  grep -Ev "$APPROVAL_RE" "$tmp/cur.sql" > "$tmp/scan.sql" || true
+  hits=$(split_statements < "$tmp/scan.sql" | grep -E "$DESTRUCTIVE_RE" || true)
   if [[ -n $hits ]] && ! grep -Eq "$APPROVAL_RE" "$tmp/cur.sql"; then
     fail "$path" "파괴적 구문(DROP/TRUNCATE/DELETE FROM/ALTER COLUMN TYPE/RENAME 등)이 있습니다. '-- destructive-approved: <Jira 키> <사유>' 주석이 필요합니다"
   fi
