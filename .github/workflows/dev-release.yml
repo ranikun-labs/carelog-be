@@ -36,22 +36,142 @@ jobs:
       - name: Run Carelog backend tests
         run: ./gradlew :carelog-be:test --no-daemon --stacktrace --console=plain
 
-  release:
+  # RPL-387: DEV migrations run before publish/deploy. Build job pushes the per-commit Flyway image (publish env),
+  # run job takes a snapshot, runs migrate then validate as ECS one-off tasks (deploy env). Fail-closed.
+  migrate-build:
+    if: ${{ inputs.deploy_enabled && github.repository == 'ranikun-labs/carelog-be' && github.ref == 'refs/heads/dev' }}
     needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: dev-carelog-publish
     permissions:
       contents: read
       id-token: write
-    uses: ranikun-labs/platform-infra/.github/workflows/dev-ecs-release.yml@a38807ae3e2f7e634c40b9b71b643d2068406293
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+      pending: ${{ steps.pending.outputs.pending }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Decide whether migration files changed since the operator-confirmed applied SHA
+        id: pending
+        env:
+          DB_APPLIED_SHA: ${{ vars.DB_APPLIED_SHA_CARELOG }}
+        run: |
+          set -euo pipefail
+          dir=carelog-be/src/main/resources/db/migration
+          if [[ "$DB_APPLIED_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "${DB_APPLIED_SHA}^{commit}" 2>/dev/null \
+             && git merge-base --is-ancestor "$DB_APPLIED_SHA" "$GITHUB_SHA"; then
+            if git diff --quiet "$DB_APPLIED_SHA" "$GITHUB_SHA" -- "$dir/"; then pending=false; else pending=true; fi
+          else
+            pending=true   # unknown base: fail closed, run migrate (Flyway is a no-op when nothing is pending)
+          fi
+          echo "pending=$pending" >> "$GITHUB_OUTPUT"
+      - uses: aws-actions/configure-aws-credentials@00943011d9042930efac3dcd3a170e4273319bc8 # v5.1.0
+        with:
+          role-to-assume: ${{ vars.DEV_PUBLISHER_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ vars.DEV_AWS_ACCOUNT_ID }}
+      - name: Build and push migration image (Flyway + this commit's V files)
+        id: image
+        env:
+          ACCOUNT: ${{ vars.DEV_AWS_ACCOUNT_ID }}
+          REGION: ${{ vars.AWS_REGION }}
+          REPOSITORY: ${{ vars.DEV_ECR_REPOSITORY }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$ACCOUNT" =~ ^[0-9]{12}$ && "$REPOSITORY" =~ ^[a-z0-9]+([._/-][a-z0-9]+)*$ ]]
+          registry="${ACCOUNT}.dkr.ecr.${REGION}.amazonaws.com"
+          tag="migrate-${GITHUB_SHA}-${RUN_ID}-${RUN_ATTEMPT}"
+          mkdir -p "$RUNNER_TEMP/migrate-ctx/sql"
+          cp carelog-be/src/main/resources/db/migration/V*.sql "$RUNNER_TEMP/migrate-ctx/sql/"
+          printf 'FROM flyway/flyway:10.20.1\nCOPY sql/ /flyway/sql/\n' > "$RUNNER_TEMP/migrate-ctx/Dockerfile"
+          aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$registry"
+          docker build --tag "$registry/$REPOSITORY:$tag" "$RUNNER_TEMP/migrate-ctx"
+          docker push "$registry/$REPOSITORY:$tag"
+          digest=$(aws ecr describe-images --repository-name "$REPOSITORY" --image-ids "imageTag=$tag" --query 'imageDetails[0].imageDigest' --output text)
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "image=$registry/$REPOSITORY@$digest" >> "$GITHUB_OUTPUT"
+
+  migrate-run:
+    if: ${{ inputs.deploy_enabled && github.repository == 'ranikun-labs/carelog-be' && github.ref == 'refs/heads/dev' }}
+    needs: [test, migrate-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: dev-carelog-deploy
+    concurrency:
+      group: dev-carelog-db-migrate
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ACCOUNT: ${{ vars.DEV_AWS_ACCOUNT_ID }}
+      REGION: ${{ vars.AWS_REGION }}
+      CLUSTER: ${{ vars.DEV_ECS_CLUSTER }}
+      DB_CLUSTER_ID: ${{ vars.DEV_DB_CLUSTER_ID }}
+      MIGRATE_FAMILY: dev-carelog-migrate
+      MIGRATE_SUBNETS: ${{ vars.DEV_MIGRATE_SUBNET_IDS }}
+      MIGRATE_SG: ${{ vars.DEV_MIGRATE_SECURITY_GROUP_ID }}
+      MIGRATE_IMAGE: ${{ needs.migrate-build.outputs.image }}
+      MIGRATE_PENDING: ${{ needs.migrate-build.outputs.pending }}
+    steps:
+      - uses: aws-actions/configure-aws-credentials@00943011d9042930efac3dcd3a170e4273319bc8 # v5.1.0
+        with:
+          role-to-assume: ${{ vars.DEV_DEPLOYER_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ vars.DEV_AWS_ACCOUNT_ID }}
+      - name: Snapshot Aurora cluster before migration
+        if: env.MIGRATE_PENDING != 'false'
+        run: |
+          set -Eeuo pipefail
+          [[ "$ACCOUNT" =~ ^[0-9]{12}$ && "$DB_CLUSTER_ID" =~ ^[a-z][a-z0-9-]{0,62}$ ]] || { echo "Migration blocked: DEV account or DB cluster variable is missing" >&2; exit 1; }
+          snap="carelog-pre-migrate-${GITHUB_SHA:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          aws rds create-db-cluster-snapshot --db-cluster-identifier "$DB_CLUSTER_ID" --db-cluster-snapshot-identifier "$snap" >/dev/null
+          aws rds wait db-cluster-snapshot-available --db-cluster-snapshot-identifier "$snap"
+          echo "Pre-migration snapshot: $snap"
+      - name: Register this commit's migration revision and run tasks
+        run: |
+          set -Eeuo pipefail
+          [[ -n "$CLUSTER" && -n "$MIGRATE_SUBNETS" && -n "$MIGRATE_SG" && "$MIGRATE_IMAGE" == "$ACCOUNT.dkr.ecr.$REGION.amazonaws.com/"*"@sha256:"* ]] \
+            || { echo "Migration blocked: cluster, subnet, SG or image is missing or malformed" >&2; exit 1; }
+          # Copy the family's latest revision and replace only the image. Never run the bare family revision.
+          task=$(aws ecs describe-task-definition --task-definition "$MIGRATE_FAMILY" --query taskDefinition --output json)
+          jq --arg image "$MIGRATE_IMAGE" '{family, taskRoleArn, executionRoleArn, networkMode, containerDefinitions,
+              requiresCompatibilities, cpu, memory} | .containerDefinitions |= map(.image = $image)' <<<"$task" > "$RUNNER_TEMP/migrate-td.json"
+          rev=$(aws ecs register-task-definition --cli-input-json "file://$RUNNER_TEMP/migrate-td.json" --query taskDefinition.taskDefinitionArn --output text)
+          [[ "$rev" == "arn:aws:ecs:$REGION:$ACCOUNT:task-definition/$MIGRATE_FAMILY:"* ]] || { echo "Migration blocked: unexpected revision ARN" >&2; exit 1; }
+          net="awsvpcConfiguration={subnets=[${MIGRATE_SUBNETS}],securityGroups=[${MIGRATE_SG}],assignPublicIp=DISABLED}"
+          run_one() {
+            local cmd=$1 arn code
+            arn=$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$rev" --launch-type FARGATE \
+              --network-configuration "$net" --overrides "{\"containerOverrides\":[{\"name\":\"flyway\",\"command\":[\"$cmd\"]}]}" \
+              --query 'tasks[0].taskArn' --output text)
+            [[ "$arn" == arn:aws:ecs:* ]] || { echo "Migration blocked: run-task did not start ($cmd)" >&2; return 1; }
+            aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$arn"
+            code=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$arn" --query 'tasks[0].containers[?name==`flyway`].exitCode | [0]' --output text)
+            echo "flyway $cmd exit=$code"
+            [[ "$code" == 0 ]] || { echo "Migration failed: flyway $cmd exit=$code (see CloudWatch /ecs/$MIGRATE_FAMILY)" >&2; return 1; }
+          }
+          if [[ "$MIGRATE_PENDING" != false ]]; then run_one migrate; else echo "No migration files changed since the applied SHA; migrate skipped."; fi
+          # Post-check always runs: validate fails on any pending or failed migration (fail-closed).
+          run_one validate
+
+  release:
+    needs: [test, migrate-run]
+    if: ${{ always() && needs.test.result == 'success' && (needs.migrate-run.result == 'success' || needs.migrate-run.result == 'skipped') }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: ranikun-labs/platform-infra/.github/workflows/dev-ecs-release.yml@fdeb22805d9f26779073dc68c6f0a9a166ccb884
     with:
       service: carelog
       dockerfile: carelog-be/Dockerfile
       context: .
       deploy_enabled: ${{ inputs.deploy_enabled }}
       test_sha: ${{ github.sha }}
-      # Stale-commit check: this run deploys only if dev is still at the tested SHA.
-      deploy_ref: dev
-      # Operator-confirmed applied migration SHA (repository variable, set by Owner after running V10 manually).
-      # Empty or unreachable value skips the deploy (publish still runs); it does not fail the run.
-      db_applied_sha: ${{ vars.DB_APPLIED_SHA_CARELOG }}
-      # Repo-root paths of Carelog Flyway migrations (Dockerfile context is the repo root).
-      migration_path_regex: '^carelog-be/src/main/resources/db/migration/'
