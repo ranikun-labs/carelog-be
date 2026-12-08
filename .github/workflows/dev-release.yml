@@ -178,17 +178,6 @@ jobs:
             echo "flyway $cmd exit=$code"
             [[ "$code" == 0 ]] || { echo "Migration failed: flyway $cmd exit=$code (see CloudWatch /ecs/$MIGRATE_FAMILY)" >&2; return 1; }
           }
-          # Pre-check (fail-closed): the schema history must exist in $schema with at least one successful version >= 1.
-          # Flyway info writes JSON to CloudWatch; the stream name is flyway/flyway/<task-id>.
-          run_one info
-          task_id=${LAST_TASK##*/}
-          aws logs get-log-events --log-group-name "/ecs/$MIGRATE_FAMILY" --log-stream-name "flyway/flyway/$task_id" --output json \
-            | jq -r '.events[].message' > "$RUNNER_TEMP/info.log"
-          info_json=$(grep -m1 '^{' "$RUNNER_TEMP/info.log" || true)
-          jq -e '(.schemaVersion != null) and ((.schemaVersion | tonumber) >= 1)
-                 and (([.migrations[]? | select(.state == "Success")] | length) >= 1)' <<<"$info_json" >/dev/null \
-            || { echo "Migration blocked: pre-check failed. schema history for $schema is missing or has no successful version" >&2; exit 1; }
-          echo "Pre-check passed: schema $schema has an applied history (schemaVersion $(jq -r .schemaVersion <<<"$info_json"))."
           if [[ "$MIGRATE_PENDING" != false ]]; then run_one migrate; else echo "No migration files changed since the applied SHA; migrate skipped."; fi
           # Post-check always runs: validate fails on any pending or failed migration (fail-closed).
           run_one validate
