@@ -22,6 +22,7 @@
 #   - 파괴적 구문 검사는 정규식이다. 목록에 없는 구문(DROP VIEW 등)은 잡지 못한다.
 #   - 승인 줄은 파일 단위다. 한 파일에 승인 줄이 있으면 그 파일의 파괴적 구문 검사 전체가 통과한다.
 #   - 버전 세그먼트는 18자리 이하만 지원한다 (그 이상은 실패 처리).
+#   - 승인 줄은 줄 맨 앞의 '--'만 인정하지만, 문자열 리터럴 안의 줄이 우연히 그 형태면 승인으로 인정된다(MINOR-4).
 set -euo pipefail
 export LC_ALL=C
 
@@ -89,6 +90,34 @@ version_of() {
 # 승인 줄을 뺀 원문을 ';' 단위 문장으로 나누고 소문자로 바꾼다. 주석·문자열을 구분하지 않는다.
 split_statements() {
   tr '\n' ' ' | tr ';' '\n' | tr '[:upper:]' '[:lower:]'
+}
+
+# 보조 사본: /* */ 를 공백으로, -- 부터 줄 끝까지 지우고, 줄바꿈을 공백으로 바꾼다. 따옴표는 고려하지 않는다.
+# 주석이 키워드 사이에 끼어도(DROP /* c */ TABLE, DROP -- c 다음 줄 TABLE) 한 문장으로 붙여 준다.
+# 원문 검사와 합집합으로 판정하므로, 보조 사본이 과하게 지워도 거짓 PASS는 생기지 않는다(원문이 남는다).
+aux_copy() {
+  awk '
+  { buf = buf $0 "\n" }
+  END {
+    out = ""; n = length(buf); i = 1
+    while (i <= n) {
+      c2 = substr(buf, i, 2)
+      if (c2 == "/*") {
+        p = index(substr(buf, i + 2), "*/")
+        if (p == 0) { i = n + 1 } else { i = i + p + 3; out = out " " }
+        continue
+      }
+      if (c2 == "--") {
+        p = index(substr(buf, i), "\n")
+        if (p == 0) { i = n + 1 } else { i = i + p - 1 }
+        continue
+      }
+      ch = substr(buf, i, 1)
+      out = out (ch == "\n" ? " " : ch)
+      i++
+    }
+    printf "%s", out
+  }'
 }
 
 if ! git rev-parse --verify -q "$BASE_REF^{commit}" >/dev/null; then
@@ -172,10 +201,16 @@ while IFS= read -r -d '' status && IFS= read -r -d '' path; do
     fail "$path" "새 버전 $nver 은(는) base 최대 버전 $base_max 보다 커야 합니다(outOfOrder 방지)"
   fi
   git show "$HEAD_REF:$path" > "$tmp/cur.sql"
+  # NUL 바이트가 있으면 텍스트 SQL이 아니다. grep이 바이너리로 판정해 PASS 되는 것을 막는다.
+  if [[ $(LC_ALL=C tr -cd '\000' < "$tmp/cur.sql" | wc -c) -gt 0 ]]; then
+    fail "$path" "NUL 바이트가 있어 텍스트 SQL이 아닙니다"
+    continue
+  fi
   # 승인 줄만 검사에서 빼고, 나머지 원문 전체를 본다 (주석·문자열 포함)
-  grep -Ev "$APPROVAL_RE" "$tmp/cur.sql" > "$tmp/scan.sql" || true
-  hits=$(split_statements < "$tmp/scan.sql" | grep -E "$DESTRUCTIVE_RE" || true)
-  if [[ -n $hits ]] && ! grep -Eq "$APPROVAL_RE" "$tmp/cur.sql"; then
+  grep -aEv "$APPROVAL_RE" "$tmp/cur.sql" > "$tmp/scan.sql" || true
+  # 원문 사본 + 보조 사본(주석 제거 후 이어붙임) 합집합으로 판정한다
+  hits=$( { split_statements < "$tmp/scan.sql"; aux_copy < "$tmp/scan.sql" | split_statements; } | grep -aE "$DESTRUCTIVE_RE" || true)
+  if [[ -n $hits ]] && ! grep -aEq "$APPROVAL_RE" "$tmp/cur.sql"; then
     fail "$path" "파괴적 구문(DROP/TRUNCATE/DELETE FROM/ALTER COLUMN TYPE/RENAME 등)이 있습니다. '-- destructive-approved: <Jira 키> <사유>' 주석이 필요합니다"
   fi
 done < "$tmp/changes"
