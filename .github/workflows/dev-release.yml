@@ -41,10 +41,17 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: ranikun-labs/platform-infra/.github/workflows/dev-ecs-release.yml@fdeb22805d9f26779073dc68c6f0a9a166ccb884
+    uses: ranikun-labs/platform-infra/.github/workflows/dev-ecs-release.yml@a38807ae3e2f7e634c40b9b71b643d2068406293
     with:
       service: carelog
       dockerfile: carelog-be/Dockerfile
       context: .
       deploy_enabled: ${{ inputs.deploy_enabled }}
       test_sha: ${{ github.sha }}
+      # Stale-commit check: this run deploys only if dev is still at the tested SHA.
+      deploy_ref: dev
+      # Operator-confirmed applied migration SHA (repository variable, set by Owner after running V10 manually).
+      # Empty or unreachable value skips the deploy (publish still runs); it does not fail the run.
+      db_applied_sha: ${{ vars.DB_APPLIED_SHA_CARELOG }}
+      # Repo-root paths of Carelog Flyway migrations (Dockerfile context is the repo root).
+      migration_path_regex: '^carelog-be/src/main/resources/db/migration/'
