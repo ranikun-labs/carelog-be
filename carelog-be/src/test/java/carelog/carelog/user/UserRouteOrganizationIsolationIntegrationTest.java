@@ -97,9 +97,10 @@ class UserRouteOrganizationIsolationIntegrationTest {
         System.out.println("RPL64_RESULT same-org target row unchanged=" + after.equals(before)
                 + ", deleted_at=" + after.get("deleted_at"));
 
-        // 거부 계약: 2xx가 아니어야 하고(수정 후 403/404 확정 예정) 대상 행은 불변이어야 한다.
-        assertThat(is2xx(patchStatus)).as("PATCH status" + " status=" + patchStatus).isFalse();
-        assertThat(is2xx(deleteStatus)).as("DELETE status" + " status=" + deleteStatus).isFalse();
+        // 계약(RPL-465): 남의 계정은 같은 조직이어도 존재를 숨기는 404이고 대상 행은 불변이어야 한다.
+        assertThat(patchStatus).as("PATCH status").isEqualTo(404);
+        assertThat(deleteStatus).as("DELETE status").isEqualTo(404);
+        assertThat(after.get("password")).isEqualTo(before.get("password"));
         assertThat(after).isEqualTo(before);
         assertThat(after.get("deleted_at")).isNull();
     }
@@ -131,8 +132,8 @@ class UserRouteOrganizationIsolationIntegrationTest {
 
         assertThat(is2xx(emailStatus)).as("GET email" + " status=" + emailStatus).isFalse();
         assertThat(is2xx(userIdStatus)).as("GET user-id" + " status=" + userIdStatus).isFalse();
-        assertThat(is2xx(patchStatus)).as("PATCH" + " status=" + patchStatus).isFalse();
-        assertThat(is2xx(deleteStatus)).as("DELETE" + " status=" + deleteStatus).isFalse();
+        assertThat(patchStatus).as("PATCH").isEqualTo(404);
+        assertThat(deleteStatus).as("DELETE").isEqualTo(404);
         assertThat(managerRow(managerA.getPublicId())).isEqualTo(before);
         assertThat(managerRow(managerA.getPublicId()).get("deleted_at")).isNull();
 

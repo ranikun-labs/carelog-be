@@ -14,8 +14,8 @@ public interface UserService {
     UserResponse createCustomer(CustomerCreateRequest request, UserPrincipal userDetails);
     UserResponse findUserByUserId(String userId);
     UserResponse findUserByEmail(String email);
-    UserResponse updateUser(UUID publicId, UserUpdateRequest request);
-    void deleteUser(UUID publicId);
+    UserResponse updateUser(UUID publicId, UserUpdateRequest request, UserPrincipal requester);
+    void deleteUser(UUID publicId, UserPrincipal requester);
 
     // ----- Customer 조회 -----
     List<UserResponse> findAllCustomers(String name);
