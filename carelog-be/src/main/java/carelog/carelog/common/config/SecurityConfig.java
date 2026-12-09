@@ -33,7 +33,6 @@ public class SecurityConfig {
     private static final String[] PUBLIC_URLS = {
             "/auth/login",
             "/auth/refresh",
-            "/users/managers",
             "/api/v1",
             "/error"
     };
