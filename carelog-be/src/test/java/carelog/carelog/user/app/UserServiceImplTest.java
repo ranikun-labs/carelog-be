@@ -249,4 +249,50 @@ class UserServiceImplTest {
         // 메서드 안이므로 실제 DB 반영은 어차피 Rollback되지만, 여기서는 호출 자체가 없었음을 고정한다).
         assertThat(manager.getPassword()).isEqualTo(originalPassword);
     }
+
+    @DisplayName("타인의 계정 수정 요청은 USER_NOT_FOUND이고 Credential·필드를 건드리지 않는다")
+    @Test
+    void updateUser_otherManager_isNotFoundWithoutMutation() {
+        User target = newManagerWithAccount(UUID.randomUUID());
+        String originalPassword = target.getPassword();
+        when(userRepository.findByPublicId(target.getPublicId())).thenReturn(java.util.Optional.of(target));
+
+        UserUpdateRequest request = new UserUpdateRequest("newPassword123", "phone", "address");
+        assertThatThrownBy(() -> userService.updateUser(target.getPublicId(), request, TestUserPrincipals.of(UUID.randomUUID())))
+                .isInstanceOf(CustomException.class)
+                .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.USER_NOT_FOUND);
+
+        verifyNoInteractions(passwordCredentialUpdatePort);
+        assertThat(target.getPassword()).isEqualTo(originalPassword);
+    }
+
+    @DisplayName("타인의 계정 삭제 요청은 USER_NOT_FOUND이고 삭제하지 않는다")
+    @Test
+    void deleteUser_otherManager_isNotFoundWithoutDelete() {
+        User target = newManagerWithAccount(UUID.randomUUID());
+        when(userRepository.findByPublicId(target.getPublicId())).thenReturn(java.util.Optional.of(target));
+
+        assertThatThrownBy(() -> userService.deleteUser(target.getPublicId(), TestUserPrincipals.of(UUID.randomUUID())))
+                .isInstanceOf(CustomException.class)
+                .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.USER_NOT_FOUND);
+
+        verify(userRepository, never()).delete(any(User.class));
+    }
+
+    @DisplayName("요청자가 null이면 수정·삭제 모두 USER_NOT_FOUND이다")
+    @Test
+    void updateAndDelete_nullRequester_isNotFound() {
+        User target = newManagerWithAccount(UUID.randomUUID());
+        when(userRepository.findByPublicId(target.getPublicId())).thenReturn(java.util.Optional.of(target));
+
+        assertThatThrownBy(() -> userService.updateUser(
+                target.getPublicId(), new UserUpdateRequest(null, "phone", null), null))
+                .isInstanceOf(CustomException.class)
+                .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.USER_NOT_FOUND);
+        assertThatThrownBy(() -> userService.deleteUser(target.getPublicId(), null))
+                .isInstanceOf(CustomException.class)
+                .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.USER_NOT_FOUND);
+
+        verify(userRepository, never()).delete(any(User.class));
+    }
 }
