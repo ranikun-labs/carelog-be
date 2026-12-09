@@ -104,6 +104,9 @@ jobs:
             --tests 'carelog.carelog.customerevent.CustomerEventConcurrencyIntegrationTest' \
             --tests 'carelog.carelog.customer.app.CustomerServiceImplTest' \
             --tests 'carelog.carelog.customer.web.CustomerControllerTest' \
+            --tests 'carelog.carelog.user.*' \
+            --tests 'carelog.carelog.identity.ManagerRegistrationAndLoginIntegrationTest' \
+            --tests 'carelog.carelog.identity.PasswordChangeRollbackIntegrationTest' \
             --no-daemon --stacktrace --console=plain
 
       - name: Run dedicated RPL-64 FE HTTP/PostgreSQL integration tests
