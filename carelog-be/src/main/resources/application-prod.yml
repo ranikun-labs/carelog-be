@@ -17,6 +17,11 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
+    properties:
+      hibernate:
+        # RPL-437: Aurora가 0 ACU에서 재개되는 동안 Hibernate가 Dialect를 DB 메타데이터로 판별하려다
+        # 첫 접속 실패(SocketTimeoutException)로 기동이 죽지 않도록 PostgreSQL Dialect를 명시한다.
+        dialect: org.hibernate.dialect.PostgreSQLDialect
   flyway:
     enabled: ${CARELOG_FLYWAY_ENABLED:false}
     baseline-on-migrate: false
