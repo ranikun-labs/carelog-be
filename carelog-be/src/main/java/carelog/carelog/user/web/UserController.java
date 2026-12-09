@@ -3,7 +3,6 @@ package carelog.carelog.user.web;
 import carelog.carelog.auth.app.UserPrincipal;
 import carelog.carelog.common.web.dto.response.ApiResponse;
 import carelog.carelog.user.app.UserService;
-import carelog.carelog.user.web.dto.ManagerCreateRequest;
 import carelog.carelog.user.web.dto.UserResponse;
 import carelog.carelog.user.web.dto.UserUpdateRequest;
 import jakarta.validation.Valid;
@@ -21,11 +20,8 @@ public class UserController {
 
     private final UserService userService;
 
-    @PostMapping("/managers")
-    public ResponseEntity<ApiResponse<UserResponse>> createManager(@Valid @RequestBody ManagerCreateRequest request) {
-        UserResponse response = userService.createManager(request);
-        return ApiResponse.created(response);
-    }
+    // RPL-480: 옛 공개 가입 POST /users/managers는 제거했다. 가입 창구는 플랫폼 Core의
+    // POST /api/v1/auth/carelog/registration 하나다. userService.createManager는 서비스 계층 테스트가 쓰므로 남긴다.
 
     @GetMapping("/user-id/{userId}")
     public ResponseEntity<ApiResponse<UserResponse>> findUserByUserId(@PathVariable String userId) {
