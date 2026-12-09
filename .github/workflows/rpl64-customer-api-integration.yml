@@ -109,6 +109,41 @@ jobs:
             --tests 'carelog.carelog.identity.PasswordChangeRollbackIntegrationTest' \
             --no-daemon --stacktrace --console=plain
 
+      - name: Verify RPL-465 permission tests executed and passed
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          base = Path("carelog-be/build/test-results/test")
+          required = [
+              "carelog.carelog.user.UserRouteOrganizationIsolationIntegrationTest",
+              "carelog.carelog.user.app.UserServiceImplTest",
+              "carelog.carelog.identity.ManagerRegistrationAndLoginIntegrationTest",
+              "carelog.carelog.identity.PasswordChangeRollbackIntegrationTest",
+          ]
+          failed = False
+          for fqn in required:
+              # @Nested 클래스의 결과는 TEST-<외부 클래스>$<내부 클래스>.xml로 따로 기록되므로 함께 합산한다.
+              paths = sorted(p for p in base.glob(f"TEST-{fqn}*.xml")
+                             if p.name == f"TEST-{fqn}.xml" or p.name.startswith(f"TEST-{fqn}$"))
+              if not paths:
+                  print(f"MISSING {fqn}: {base}")
+                  failed = True
+                  continue
+              totals = dict(tests=0, skipped=0, failures=0, errors=0)
+              for path in paths:
+                  suite = ET.parse(path).getroot()
+                  for k in totals:
+                      totals[k] += int(suite.get(k, "0"))
+              print(f"RPL465_COUNT {fqn} files={len(paths)} " + " ".join(f"{k}={v}" for k, v in totals.items()))
+              if totals["tests"] <= 0 or totals["skipped"] or totals["failures"] or totals["errors"]:
+                  failed = True
+          sys.exit(1 if failed else 0)
+          PY
+
       - name: Run dedicated RPL-64 FE HTTP/PostgreSQL integration tests
         env:
           CARELOG_FE_ROOT: ${{ github.workspace }}/carelog-fe
