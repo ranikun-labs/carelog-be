@@ -250,7 +250,7 @@ class UserServiceImplTest {
         assertThat(manager.getPassword()).isEqualTo(originalPassword);
     }
 
-    @DisplayName("타인의 계정 수정 요청은 USER_NOT_FOUND이고 Credential·필드를 건드리지 않는다")
+    @DisplayName("타인의 계정 수정 요청은 USER_NOT_FOUND이고 Credential 갱신과 비밀번호 변경이 없다")
     @Test
     void updateUser_otherManager_isNotFoundWithoutMutation() {
         User target = newManagerWithAccount(UUID.randomUUID());
