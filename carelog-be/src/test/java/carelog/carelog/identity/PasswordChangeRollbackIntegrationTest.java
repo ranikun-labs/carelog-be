@@ -1,5 +1,6 @@
 package carelog.carelog.identity;
 
+import carelog.carelog.user.TestUserPrincipals;
 import carelog.carelog.CarelogApplication;
 import carelog.carelog.PostgreSqlTestContainerConfiguration;
 import carelog.carelog.identity.app.port.PasswordCredentialUpdatePort;
@@ -77,7 +78,7 @@ class PasswordChangeRollbackIntegrationTest {
 
         UserUpdateRequest updateRequest = new UserUpdateRequest("newPassword2!", "encrypted-phone-should-not-apply", null);
 
-        assertThatThrownBy(() -> userService.updateUser(created.publicId(), updateRequest))
+        assertThatThrownBy(() -> userService.updateUser(created.publicId(), updateRequest, TestUserPrincipals.of(created.publicId())))
                 .isInstanceOf(RuntimeException.class);
 
         User afterFailedAttempt = userRepository.findByUserId(userId).orElseThrow();

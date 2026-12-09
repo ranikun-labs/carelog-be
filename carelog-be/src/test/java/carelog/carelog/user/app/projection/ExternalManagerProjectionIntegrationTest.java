@@ -1,5 +1,6 @@
 package carelog.carelog.user.app.projection;
 
+import carelog.carelog.user.TestUserPrincipals;
 import carelog.carelog.CarelogApplication;
 import carelog.carelog.PostgreSqlTestContainerConfiguration;
 import carelog.carelog.auth.app.port.CRMIdentityProjectionPort;
@@ -61,7 +62,7 @@ class ExternalManagerProjectionIntegrationTest {
         assertThat(service.project(external, userId, email, "Initial")).isEqualTo(first);
         assertThatThrownBy(() -> service.project(external, userId, email, "Changed"))
                 .isInstanceOf(ExternalManagerProjectionService.ProjectionConflictException.class);
-        assertThatThrownBy(() -> userService.updateUser(first.publicId(), new UserUpdateRequest("new-password", null, null)))
+        assertThatThrownBy(() -> userService.updateUser(first.publicId(), new UserUpdateRequest("new-password", null, null), TestUserPrincipals.of(first.publicId())))
                 .isInstanceOf(CustomException.class);
         assertThatThrownBy(() -> service.project(UUID.randomUUID(), userId, email, "Other"))
                 .isInstanceOf(ExternalManagerProjectionService.ProjectionConflictException.class);
@@ -195,7 +196,7 @@ class ExternalManagerProjectionIntegrationTest {
         UUID external = UUID.randomUUID();
         String userId = "u" + UUID.randomUUID();
         var result = service.project(external, userId, userId + "@example.test", "Initial");
-        userService.deleteUser(result.publicId());
+        userService.deleteUser(result.publicId(), TestUserPrincipals.of(result.publicId()));
         assertThat(claims.findIdentityClaims(external)).isEmpty();
         assertThatThrownBy(() -> service.project(external, userId, userId + "@example.test", "Initial"))
                 .isInstanceOf(ExternalManagerProjectionService.ProjectionConflictException.class);

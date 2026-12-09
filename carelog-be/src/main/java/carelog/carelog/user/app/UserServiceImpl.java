@@ -31,6 +31,15 @@ public class UserServiceImpl implements UserService {
                 .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
     }
 
+    // 매니저 계정 수정·삭제는 본인만 가능하다. 남의 계정(같은 조직 포함)은 존재 여부를 숨기려고 404로 답한다.
+    // 서비스 계층에서 강제해 Controller를 거치지 않는 호출에도 적용된다.
+    private void requireSelf(User target, UserPrincipal requester) {
+        if (requester == null || requester.getPublicId() == null
+                || !requester.getPublicId().equals(target.getPublicId())) {
+            throw new CustomException(ExceptionStatus.USER_NOT_FOUND);
+        }
+    }
+
     @Override
     @Transactional
     public UserResponse createManager(ManagerCreateRequest request) {
@@ -96,7 +105,7 @@ public class UserServiceImpl implements UserService {
 
     @Transactional
     @Override
-    public UserResponse updateUser(UUID publicId, UserUpdateRequest request) {
+    public UserResponse updateUser(UUID publicId, UserUpdateRequest request, UserPrincipal requester) {
         User user = findUserEntityByPublicId(publicId);
 
         // Customer는 Product Customer API의 제한된 필드만 변경할 수 있다.
@@ -104,6 +113,7 @@ public class UserServiceImpl implements UserService {
         if (user.getRole() == UserRole.CUSTOMER) {
             throw new CustomException(ExceptionStatus.ACCESS_DENIED);
         }
+        requireSelf(user, requester);
 
         if (request.password() != null && !request.password().isBlank()) {
             if (user.getExternalAccountId() != null) {
@@ -134,13 +144,14 @@ public class UserServiceImpl implements UserService {
 
     @Override
     @Transactional
-    public void deleteUser(UUID publicId) {
+    public void deleteUser(UUID publicId, UserPrincipal requester) {
         User user = findUserEntityByPublicId(publicId);
 
         // Product Customer API에는 delete capability가 없으며, generic User delete도 CUSTOMER를 거부한다.
         if (user.getRole() == UserRole.CUSTOMER) {
             throw new CustomException(ExceptionStatus.ACCESS_DENIED);
         }
+        requireSelf(user, requester);
 
         userRepository.delete(user);
     }

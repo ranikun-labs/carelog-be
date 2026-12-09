@@ -1,5 +1,6 @@
 package carelog.carelog.user.app;
 
+import carelog.carelog.user.TestUserPrincipals;
 import carelog.carelog.common.web.exception.CustomException;
 import carelog.carelog.common.web.exception.ExceptionStatus;
 import carelog.carelog.identity.app.port.IdentityAccount;
@@ -190,7 +191,7 @@ class UserServiceImplTest {
                 .thenReturn(new UpdatedPasswordCredential("new-encoded-hash"));
 
         UserUpdateRequest request = new UserUpdateRequest("newPassword123", null, null);
-        userService.updateUser(manager.getPublicId(), request);
+        userService.updateUser(manager.getPublicId(), request, TestUserPrincipals.of(manager.getPublicId()));
 
         verify(passwordCredentialUpdatePort).updatePassword(accountId, "newPassword123");
         // Legacy Mirror는 Port가 반환한 해시를 그대로 재사용한다 — passwordEncoder.encode를 직접 호출하지 않는다.
@@ -205,7 +206,7 @@ class UserServiceImplTest {
         when(userRepository.findByPublicId(customer.getPublicId())).thenReturn(java.util.Optional.of(customer));
 
         UserUpdateRequest request = new UserUpdateRequest("newPassword123", null, null);
-        assertThatThrownBy(() -> userService.updateUser(customer.getPublicId(), request))
+        assertThatThrownBy(() -> userService.updateUser(customer.getPublicId(), request, TestUserPrincipals.of(customer.getPublicId())))
                 .isInstanceOf(CustomException.class)
                 .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.ACCESS_DENIED);
 
@@ -221,7 +222,7 @@ class UserServiceImplTest {
         User customer = newCustomerWithoutAccount();
         when(userRepository.findByPublicId(customer.getPublicId())).thenReturn(java.util.Optional.of(customer));
 
-        assertThatThrownBy(() -> userService.deleteUser(customer.getPublicId()))
+        assertThatThrownBy(() -> userService.deleteUser(customer.getPublicId(), TestUserPrincipals.of(customer.getPublicId())))
                 .isInstanceOf(CustomException.class)
                 .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.ACCESS_DENIED);
 
@@ -240,7 +241,7 @@ class UserServiceImplTest {
 
         UserUpdateRequest request = new UserUpdateRequest("newPassword123", null, null);
 
-        assertThatThrownBy(() -> userService.updateUser(manager.getPublicId(), request))
+        assertThatThrownBy(() -> userService.updateUser(manager.getPublicId(), request, TestUserPrincipals.of(manager.getPublicId())))
                 .isInstanceOf(CustomException.class)
                 .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.USER_NOT_FOUND);
 

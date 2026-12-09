@@ -1,5 +1,6 @@
 package carelog.carelog.identity;
 
+import carelog.carelog.user.TestUserPrincipals;
 import carelog.carelog.CarelogApplication;
 import carelog.carelog.PostgreSqlTestContainerConfiguration;
 import carelog.carelog.auth.app.AuthService;
@@ -148,7 +149,8 @@ class ManagerRegistrationAndLoginIntegrationTest {
             // 기존 비밀번호 로그인 성공 확인(변경 전 baseline)
             assertThat(authService.login(new LoginRequest(userId, "oldPassword123!")).accessToken()).isNotBlank();
 
-            userService.updateUser(created.publicId(), new UserUpdateRequest("newPassword456!", null, null));
+            userService.updateUser(created.publicId(), new UserUpdateRequest("newPassword456!", null, null),
+                    TestUserPrincipals.of(created.publicId()));
 
             // JWT는 초 단위 iat/exp를 담으므로, 같은 초 안에 재로그인하면 이전 로그인과 완전히 동일한 토큰
             // 문자열이 나와 refresh_token unique 제약과 충돌할 수 있다(테스트 타이밍 artifact) — 초 경계를
@@ -194,7 +196,7 @@ class ManagerRegistrationAndLoginIntegrationTest {
             long credentialCountBefore = passwordCredentialRepository.count();
 
             assertThatThrownBy(() -> userService.updateUser(
-                    customer.publicId(), new UserUpdateRequest("someNewPassword1", null, null)))
+                    customer.publicId(), new UserUpdateRequest("someNewPassword1", null, null), principal))
                     .isInstanceOf(CustomException.class)
                     .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.ACCESS_DENIED);
 

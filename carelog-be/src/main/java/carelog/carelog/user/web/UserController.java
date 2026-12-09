@@ -1,5 +1,6 @@
 package carelog.carelog.user.web;
 
+import carelog.carelog.auth.app.UserPrincipal;
 import carelog.carelog.common.web.dto.response.ApiResponse;
 import carelog.carelog.user.app.UserService;
 import carelog.carelog.user.web.dto.ManagerCreateRequest;
@@ -8,6 +9,7 @@ import carelog.carelog.user.web.dto.UserUpdateRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.UUID;
@@ -39,14 +41,16 @@ public class UserController {
 
     @PatchMapping("/{publicId}")
     public ResponseEntity<ApiResponse<UserResponse>> updateUser(
-            @PathVariable UUID publicId, @Valid @RequestBody UserUpdateRequest request) {
-        UserResponse response = userService.updateUser(publicId, request);
+            @PathVariable UUID publicId, @Valid @RequestBody UserUpdateRequest request,
+            @AuthenticationPrincipal UserPrincipal requester) {
+        UserResponse response = userService.updateUser(publicId, request, requester);
         return ApiResponse.ok(response);
     }
 
     @DeleteMapping("/{publicId}")
-    public ResponseEntity<Void> deleteUser(@PathVariable UUID publicId) {
-        userService.deleteUser(publicId);
+    public ResponseEntity<Void> deleteUser(
+            @PathVariable UUID publicId, @AuthenticationPrincipal UserPrincipal requester) {
+        userService.deleteUser(publicId, requester);
         return ApiResponse.noContent();
     }
 
