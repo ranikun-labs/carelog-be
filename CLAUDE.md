@@ -2,7 +2,7 @@
 
 ## 기술 스택
 - Backend: Spring Boot 3.4 (Java 17)
-- Gateway: Spring Cloud Gateway (Kotlin)
+- Gateway: 이 저장소에 없음 (carelog-gateway 모듈 삭제됨, 실제 Gateway는 platform-services)
 - DB: PostgreSQL + Redis
 - Auth: JWT + SCG 헤더 인증
 

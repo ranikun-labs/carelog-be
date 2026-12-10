@@ -30,8 +30,8 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
  *   <li>Auth 영속화: {@code carelog.carelog.auth.domain} (RefreshToken / RefreshTokenRepository)</li>
  *   <li>CRM: {@code carelog.carelog.user} (User Entity / UserRepository / UserRole 등)</li>
  * </ul>
- * Gateway 전용 구현체는 별도 모듈({@code carelog-gateway}, Kotlin)에 있어 be 클래스패스에 없으므로
- * 구조적으로 의존 자체가 불가능하다 → 별도 규칙을 두지 않는다.
+ * Gateway 전용 구현체는 이 저장소에 없다(carelog-gateway 모듈 삭제됨, 실제 Gateway는 platform-services).
+ * be 클래스패스에 없으므로 구조적으로 의존 자체가 불가능하다 → 별도 규칙을 두지 않는다.
  */
 @AnalyzeClasses(packages = "carelog.carelog")
 class AuthBoundaryArchitectureTest {
