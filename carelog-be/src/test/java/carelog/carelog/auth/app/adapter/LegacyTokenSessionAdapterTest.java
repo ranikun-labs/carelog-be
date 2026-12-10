@@ -47,8 +47,10 @@ class LegacyTokenSessionAdapterTest {
         adapter = new LegacyTokenSessionAdapter(refreshTokenRepository);
     }
 
+    // 실제 활성 행의 상태: 평문(구 코드 호환)과 해시가 함께 있다. 평문은 NOT NULL이다.
     private RefreshToken newRefreshToken(String rawToken, OffsetDateTime expiresAt) {
         return RefreshToken.builder()
+                .refreshToken(rawToken)
                 .tokenHash(RefreshTokenHasher.sha256Hex(rawToken))
                 .familyId(FAMILY_ID)
                 .accountId(ACCOUNT_ID)
@@ -153,6 +155,7 @@ class LegacyTokenSessionAdapterTest {
     void findByToken_consumedRow_isMappedAsUsed() {
         RefreshToken entity = newRefreshToken(RAW_OLD, OffsetDateTime.parse("2026-08-01T00:00:00Z"));
         entity.markConsumed(OffsetDateTime.parse("2026-07-21T00:00:00Z"));
+        entity.retire(); // 소모된 행의 평문은 자리표로 바뀐 상태가 실제 상태다
         when(refreshTokenRepository.findByTokenHash(RefreshTokenHasher.sha256Hex(RAW_OLD)))
                 .thenReturn(Optional.of(entity));
 
@@ -210,6 +213,7 @@ class LegacyTokenSessionAdapterTest {
         RefreshToken active = newRefreshToken(RAW_NEW, OffsetDateTime.parse("2026-08-15T00:00:00Z"));
         RefreshToken consumed = newRefreshToken(RAW_OLD, OffsetDateTime.parse("2026-08-01T00:00:00Z"));
         consumed.markConsumed(OffsetDateTime.parse("2026-07-21T00:00:00Z"));
+        consumed.retire();
         when(refreshTokenRepository.findByFamilyId(FAMILY_ID)).thenReturn(List.of(consumed, active));
         RefreshSession session = new RefreshSession(
                 RefreshTokenHasher.sha256Hex(RAW_OLD), ACCOUNT_ID, FAMILY_ID, OffsetDateTime.now(), true);
