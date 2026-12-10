@@ -303,7 +303,7 @@ class IdentityFoundationMigrationTest {
                         "INSERT INTO refresh_token (refresh_token, token_hash, family_id, token_expires_at, created_at, updated_at) " +
                                 "VALUES (?, ?, ?, ?, ?, ?)")) {
                     // RPL-452: token_hash/family_id는 V11 이후 NOT NULL이므로 채운 뒤, account_id 누락만 검증한다.
-                    ps.setString(1, null);
+                    ps.setString(1, "missing-account-id-refresh-token");
                     ps.setString(2, "missing-account-id-hash");
                     ps.setObject(3, UUID.randomUUID());
                     ps.setObject(4, now.plusDays(7));
@@ -317,7 +317,7 @@ class IdentityFoundationMigrationTest {
             try (PreparedStatement ps = conn.prepareStatement(
                     "INSERT INTO refresh_token (refresh_token, token_hash, family_id, account_id, token_expires_at, created_at, updated_at) " +
                             "VALUES (?, ?, ?, ?, ?, ?, ?)")) {
-                ps.setString(1, null);
+                ps.setString(1, "no-login-id-refresh-token");
                 ps.setString(2, "no-login-id-hash");
                 ps.setObject(3, UUID.randomUUID());
                 ps.setObject(4, managerPublicId);
@@ -332,7 +332,7 @@ class IdentityFoundationMigrationTest {
                 try (PreparedStatement ps = conn.prepareStatement(
                         "INSERT INTO refresh_token (refresh_token, token_hash, family_id, account_id, token_expires_at, created_at, updated_at) " +
                                 "VALUES (?, ?, ?, ?, ?, ?, ?)")) {
-                    ps.setString(1, null);
+                    ps.setString(1, "unknown-account-refresh-token");
                     ps.setString(2, "unknown-account-hash");
                     ps.setObject(3, UUID.randomUUID());
                     ps.setObject(4, UUID.randomUUID());

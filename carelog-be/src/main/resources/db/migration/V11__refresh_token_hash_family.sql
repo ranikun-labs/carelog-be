@@ -1,13 +1,18 @@
--- RPL-452: Refresh Token 원문 평문 저장 제거, 회전·재사용 감지용 family 모델 도입.
--- 비파괴: 컬럼 추가 + 기존 행 백필만 수행한다. 행 삭제나 컬럼 삭제 구문은 포함하지 않는다.
--- 기존 평문 토큰은 해시로 백필한 뒤 NULL로 비운다. 기존 로그인 세션은 해시 조회로 그대로 유효하다.
+-- RPL-452 1단계(Expand): Refresh Token 해시 조회·family 모델의 추가 컬럼과 기존 행 백필.
+-- 비파괴: 컬럼 추가, 기존 행 백필, 인덱스 생성만 한다. DROP/DELETE/UPDATE로 기존 값을 지우지 않는다.
+--
+-- 호환 원칙(Expand/Contract):
+--   * 평문 refresh_token 컬럼은 NOT NULL 그대로 두고 값도 지우지 않는다. 구 코드(롤백 포함)가 평문으로 계속 동작한다.
+--   * 신규 컬럼 token_hash·family_id는 nullable이다. 구 코드는 이 컬럼을 모르므로 구 코드가 만든 행은 NULL로 남는다.
+--     신 코드는 해시 NULL 행을 평문 일치로 찾아 그 자리에서 해시·family를 채운다.
+--   * 2단계(Contract: 재백필 → NOT NULL → 평문 제거)는 별도 PR·별도 배포로 한다.
 
 ALTER TABLE refresh_token ADD COLUMN token_hash VARCHAR(64);
 ALTER TABLE refresh_token ADD COLUMN family_id UUID;
 ALTER TABLE refresh_token ADD COLUMN consumed_at TIMESTAMPTZ;
 ALTER TABLE refresh_token ADD COLUMN revoked_at TIMESTAMPTZ;
 
--- 원문 -> SHA-256 hex (PostgreSQL 11+ 내장 sha256, 확장 불필요)
+-- 기존 평문 -> SHA-256 hex (PostgreSQL 11+ 내장 sha256, 확장 불필요)
 UPDATE refresh_token
    SET token_hash = encode(sha256(convert_to(refresh_token, 'UTF8')), 'hex')
  WHERE refresh_token IS NOT NULL
@@ -18,13 +23,6 @@ UPDATE refresh_token
    SET family_id = md5(random()::text || clock_timestamp()::text || refresh_token_id::text)::uuid
  WHERE family_id IS NULL;
 
-ALTER TABLE refresh_token ALTER COLUMN token_hash SET NOT NULL;
-ALTER TABLE refresh_token ALTER COLUMN family_id SET NOT NULL;
-
+-- token_hash는 NULL을 허용하므로 unique 인덱스를 만들어도 구 코드 행(NULL)과 충돌하지 않는다.
 CREATE UNIQUE INDEX ux_refresh_token_token_hash ON refresh_token (token_hash);
 CREATE INDEX ix_refresh_token_family_id ON refresh_token (family_id);
-
--- 평문 원문 제거 (해시가 백필되었으므로 세션 검증에 원문은 더 이상 필요 없다)
--- 순서 주의: NULL을 쓰려면 NOT NULL을 먼저 해제해야 한다(반대 순서면 UPDATE가 실패한다, RPL-452 CI 확인).
-ALTER TABLE refresh_token ALTER COLUMN refresh_token DROP NOT NULL;
-UPDATE refresh_token SET refresh_token = NULL WHERE refresh_token IS NOT NULL;

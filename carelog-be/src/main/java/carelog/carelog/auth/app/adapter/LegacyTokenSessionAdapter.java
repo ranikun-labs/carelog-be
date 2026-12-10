@@ -15,10 +15,11 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * {@link TokenSessionPort}의 구현. 원문 토큰은 저장·로그·예외 메시지에 남기지 않고 SHA-256 해시로만 다룬다(RPL-452).
+ * {@link TokenSessionPort}의 구현 (RPL-452 1단계 Expand).
  *
- * <p>로그인은 기존 행을 지우고 새 family를 만든다. 회전은 새 행을 추가하고 기존 행을 consumed로 표시한다.
- * 재사용 감지 시 family의 모든 행을 revoked로 표시한다(행은 남겨 재제출도 재사용으로 판정되게 한다).
+ * <p>조회는 해시 우선이다. 해시 행이 없으면 평문 일치로 한 번 더 찾는다. 구 코드가 만든 행(해시 NULL)이거나
+ * 구 코드 회전으로 해시가 낡은 행이 여기에 해당하며, 평문이 제시 토큰과 같음을 확인한 뒤 해시·family를 채운다.
+ * 쓰기는 해시와 평문을 함께 쓴다(구 코드 롤백 호환). 소모·폐기된 행의 평문은 자리표로 바꾼다.
  */
 @Component
 @RequiredArgsConstructor
@@ -30,6 +31,7 @@ public class LegacyTokenSessionAdapter implements TokenSessionPort {
     public void replaceForAccount(UUID accountId, String newToken, OffsetDateTime expiresAt) {
         refreshTokenRepository.deleteByAccountId(accountId);
         refreshTokenRepository.save(RefreshToken.builder()
+                .refreshToken(newToken)
                 .tokenHash(RefreshTokenHasher.sha256Hex(newToken))
                 .familyId(UUID.randomUUID())
                 .accountId(accountId)
@@ -40,12 +42,22 @@ public class LegacyTokenSessionAdapter implements TokenSessionPort {
     @Override
     public Optional<RefreshSession> findByToken(String rawToken) {
         String hash = RefreshTokenHasher.sha256Hex(rawToken);
-        return refreshTokenRepository.findByTokenHash(hash)
+
+        Optional<RefreshToken> byHash = refreshTokenRepository.findByTokenHash(hash)
                 // 조회 키는 인덱스 조회지만, 저장값과의 일치도 상수 시간 비교로 한 번 더 확인한다.
                 .filter(entity -> MessageDigest.isEqual(
                         entity.getTokenHash().getBytes(StandardCharsets.UTF_8),
-                        hash.getBytes(StandardCharsets.UTF_8)))
-                .map(this::toSession);
+                        hash.getBytes(StandardCharsets.UTF_8)));
+        if (byHash.isPresent()) {
+            return byHash.map(this::toSession);
+        }
+
+        // 구 코드 호환: 해시가 없거나 낡은 행을 평문으로 찾는다. 소모·폐기 행은 평문이 자리표라서 여기서 잡히지 않는다.
+        return refreshTokenRepository.findByRefreshToken(rawToken)
+                .map(entity -> {
+                    entity.adoptHash(hash);
+                    return toSession(entity);
+                });
     }
 
     @Override
@@ -54,7 +66,10 @@ public class LegacyTokenSessionAdapter implements TokenSessionPort {
                 // 메시지에 해시·토큰 값을 넣지 않는다.
                 .orElseThrow(() -> new IllegalStateException("rotate 대상 RefreshToken을 찾을 수 없습니다."));
         current.markConsumed(OffsetDateTime.now());
+        // 구 코드가 이 토큰으로 다시 회전하지 못하도록 평문을 자리표로 바꾼다.
+        current.retire();
         refreshTokenRepository.save(RefreshToken.builder()
+                .refreshToken(newToken)
                 .tokenHash(RefreshTokenHasher.sha256Hex(newToken))
                 .familyId(current.getFamilyId())
                 .accountId(current.getAccountId())
@@ -66,7 +81,10 @@ public class LegacyTokenSessionAdapter implements TokenSessionPort {
     public void revokeFamily(RefreshSession session) {
         OffsetDateTime now = OffsetDateTime.now();
         refreshTokenRepository.findByFamilyId(session.familyId())
-                .forEach(entity -> entity.revoke(now));
+                .forEach(entity -> {
+                    entity.revoke(now);
+                    entity.retire();
+                });
     }
 
     @Override
