@@ -60,8 +60,7 @@ class JwtGlobalFilterCharacterizationTest {
         val gatewayConfig = GatewayConfig(
             publicPaths = listOf(
                 "/api/v1/auth/login",
-                "/api/v1/auth/refresh",
-                "/api/v1/users/managers"
+                "/api/v1/auth/refresh"
             ),
             internalSecret = internalSecret
         )
@@ -335,5 +334,30 @@ class JwtGlobalFilterCharacterizationTest {
         assertThat(headerOf("X-Role")).isEqualTo("")
         assertThat(headerOf("X-Public-Id")).isNull()
         assertThat(headerOf("X-Gateway-Secret")).isEqualTo(internalSecret)
+    }
+
+    @DisplayName("RPL-480: 폐기된 옛 가입 경로와 하위 경로는 공개가 아니며 JWT 없이 401이다")
+    @ParameterizedTest
+    @ValueSource(strings = ["/api/v1/users/managers", "/api/v1/users/managers/extra"])
+    fun retiredManagerSignupPath_withoutJwt_returnsUnauthorized(path: String) {
+        val ex = exchange(HttpMethod.POST, path)
+
+        filter.filter(ex, chain).block()
+
+        assertThat(ex.response.statusCode).isEqualTo(HttpStatus.UNAUTHORIZED)
+        assertThat(capturedExchange).isNull()
+        verifyNoInteractions(redisTemplate)
+    }
+
+    @Test
+    @DisplayName("RPL-480: 실제 application.yml의 공개 경로에 폐기된 /api/v1/users/managers가 없다")
+    fun applicationYaml_publicPaths_doNotContainRetiredManagerSignup() {
+        val yml = requireNotNull(javaClass.classLoader.getResource("application.yml")).readText()
+        val publicPaths = Regex("""^\s+- (/\S+)\s*$""", RegexOption.MULTILINE).findAll(
+            yml.substringAfter("public-paths:").substringBefore("internal-secret:")
+        ).map { it.groupValues[1] }.toList()
+
+        assertThat(publicPaths).isNotEmpty()
+        assertThat(publicPaths).noneMatch { it.startsWith("/api/v1/users/managers") }
     }
 }
