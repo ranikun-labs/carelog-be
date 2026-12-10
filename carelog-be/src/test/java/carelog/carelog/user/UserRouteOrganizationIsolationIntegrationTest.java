@@ -16,6 +16,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.util.Map;
@@ -160,6 +161,103 @@ class UserRouteOrganizationIsolationIntegrationTest {
 
         mockMvc.perform(asManager(get("/users/customers"), organizationA, managerA))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("(e) RPL-476: 같은 조직 다른 매니저는 이메일 조회로 대상 매니저를 404로만 받고 개인정보가 노출되지 않는다")
+    void sameOrganizationOtherManager_emailLookupIsNotFoundWithoutLeakingTarget() throws Exception {
+        UUID organizationA = UUID.randomUUID();
+        String suffix = suffix();
+        User managerA = saveManagerWithPii(organizationA, "lk-a-" + suffix, "lk-a-" + suffix + "@example.test", "010-1111-2222");
+        User managerA2 = saveManager(organizationA, "lk-a2-" + suffix, "lk-a2-" + suffix + "@example.test");
+
+        MvcResult result = mockMvc.perform(asManager(get("/users/email/" + managerA.getEmail()), organizationA, managerA2))
+                .andReturn();
+
+        assertThat(result.getResponse().getStatus()).as("GET email status").isEqualTo(404);
+        assertNoTargetLeak(result, managerA.getEmail(), "010-1111-2222");
+    }
+
+    @Test
+    @DisplayName("(f) RPL-476: 같은 조직 다른 매니저는 userId 조회로 대상 매니저를 404로만 받고 개인정보가 노출되지 않는다")
+    void sameOrganizationOtherManager_userIdLookupIsNotFoundWithoutLeakingTarget() throws Exception {
+        UUID organizationA = UUID.randomUUID();
+        String suffix = suffix();
+        User managerA = saveManagerWithPii(organizationA, "lu-a-" + suffix, "lu-a-" + suffix + "@example.test", "010-3333-4444");
+        User managerA2 = saveManager(organizationA, "lu-a2-" + suffix, "lu-a2-" + suffix + "@example.test");
+
+        MvcResult result = mockMvc.perform(asManager(get("/users/user-id/" + managerA.getUserId()), organizationA, managerA2))
+                .andReturn();
+
+        assertThat(result.getResponse().getStatus()).as("GET user-id status").isEqualTo(404);
+        assertNoTargetLeak(result, managerA.getEmail(), "010-3333-4444");
+    }
+
+    @Test
+    @DisplayName("(g) RPL-476: 본인 계정은 이메일·userId 두 경로 모두 200으로 전체 필드를 받는다")
+    void self_lookupReturnsOwnFullProfileOnBothRoutes() throws Exception {
+        UUID organizationA = UUID.randomUUID();
+        String suffix = suffix();
+        User managerA = saveManagerWithPii(organizationA, "self-" + suffix, "self-" + suffix + "@example.test", "010-5555-6666");
+
+        mockMvc.perform(asManager(get("/users/email/" + managerA.getEmail()), organizationA, managerA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.publicId").value(managerA.getPublicId().toString()))
+                .andExpect(jsonPath("$.data.userId").value(managerA.getUserId()))
+                .andExpect(jsonPath("$.data.email").value(managerA.getEmail()))
+                .andExpect(jsonPath("$.data.phoneEncrypted").value("010-5555-6666"))
+                .andExpect(jsonPath("$.data.addressEncrypted").value("orig-address"));
+
+        mockMvc.perform(asManager(get("/users/user-id/" + managerA.getUserId()), organizationA, managerA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.publicId").value(managerA.getPublicId().toString()))
+                .andExpect(jsonPath("$.data.email").value(managerA.getEmail()))
+                .andExpect(jsonPath("$.data.phoneEncrypted").value("010-5555-6666"));
+    }
+
+    @Test
+    @DisplayName("(h) RPL-476: 같은 조직 고객 행의 이메일 조회도 404로만 답하고 개인정보를 노출하지 않는다")
+    void sameOrganizationCustomer_emailLookupIsNotFoundWithoutLeakingCustomer() throws Exception {
+        UUID organizationA = UUID.randomUUID();
+        String suffix = suffix();
+        User managerA = saveManager(organizationA, "cu-m-" + suffix, "cu-m-" + suffix + "@example.test");
+        User customer = User.builder()
+                .userId("cu-c-" + suffix)
+                .email("cu-c-" + suffix + "@example.test")
+                .name("고객 " + suffix)
+                .role(UserRole.CUSTOMER)
+                .phoneEncrypted("010-7777-8888")
+                .addressEncrypted("customer-address")
+                .build();
+        customer.assignOrganization(organizationA);
+        customer = userRepository.saveAndFlush(customer);
+
+        MvcResult result = mockMvc.perform(asManager(get("/users/email/" + customer.getEmail()), organizationA, managerA))
+                .andReturn();
+
+        assertThat(result.getResponse().getStatus()).as("GET customer email status").isEqualTo(404);
+        assertNoTargetLeak(result, customer.getEmail(), "010-7777-8888");
+    }
+
+    private void assertNoTargetLeak(MvcResult result, String email, String phone) throws Exception {
+        String body = result.getResponse().getContentAsString();
+        assertThat(body).as("404 body must not expose target email").doesNotContain(email);
+        assertThat(body).as("404 body must not expose target phone").doesNotContain(phone);
+    }
+
+    private User saveManagerWithPii(UUID organizationId, String userId, String email, String phone) {
+        User manager = User.builder()
+                .userId(userId)
+                .email(email)
+                .password("encoded-password")
+                .name("매니저 " + userId)
+                .role(UserRole.MANAGER)
+                .managerType(ManagerType.PHYSICAL_THERAPIST)
+                .phoneEncrypted(phone)
+                .addressEncrypted("orig-address")
+                .build();
+        manager.assignOrganization(organizationId);
+        return userRepository.saveAndFlush(manager);
     }
 
     private static boolean is2xx(int status) {
