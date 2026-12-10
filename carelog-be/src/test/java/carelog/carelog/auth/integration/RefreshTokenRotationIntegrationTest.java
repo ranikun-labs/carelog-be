@@ -198,6 +198,36 @@ class RefreshTokenRotationIntegrationTest {
     }
 
     @Test
+    @DisplayName("백필된 행을 구 코드 SQL로 회전한 뒤 이전 토큰을 제출하면 401이고 family 전체를 폐기한다")
+    void backfilledRowRotatedByOldCode_previousTokenRevokesFamily() {
+        UUID accountId = createManagerAndLogin("rpl452-oldrot");
+        String previous = jwtTokenProvider.generateRefreshToken(accountId);
+        String rotatedByOldCode = jwtTokenProvider.generateRefreshToken(accountId);
+        UUID family = UUID.randomUUID();
+        OffsetDateTime expiry = OffsetDateTime.now().plusDays(7);
+        // V11 백필과 같은 상태: 해시·family가 채워진 행
+        jdbcTemplate.update(
+                "INSERT INTO refresh_token (refresh_token, token_hash, family_id, account_id, token_expires_at, created_at, updated_at) " +
+                        "VALUES (?, ?, ?, ?, ?, now(), now())",
+                previous, RefreshTokenHasher.sha256Hex(previous), family, accountId, expiry);
+        // 구 코드 회전 SQL: 평문만 바뀌고 해시는 이전 토큰을 가리킨 채 남는다
+        Integer overwritten = jdbcTemplate.update(
+                "UPDATE refresh_token SET refresh_token = ?, token_expires_at = ?, updated_at = now() WHERE refresh_token = ?",
+                rotatedByOldCode, expiry, previous);
+        assertThat(overwritten).isEqualTo(1);
+
+        // 이전 토큰 재제출: 재사용으로 401, 같은 family 전체 폐기
+        assertThatThrownBy(() -> authService.refreshToken(new TokenRefreshRequest(previous)))
+                .isInstanceOf(CustomException.class)
+                .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.INVALID_REFRESH_TOKEN);
+
+        Integer activeInFamily = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM refresh_token WHERE family_id = ? AND revoked_at IS NULL",
+                Integer.class, family);
+        assertThat(activeInFamily).isZero();
+    }
+
+    @Test
     @DisplayName("비활성 계정은 로그인과 갱신 모두 거부되고, 기존 토큰은 401이 된다")
     void inactiveAccount_cannotLoginOrRefresh() {
         UUID accountId = createManagerAndLogin("rpl452-inactive");
