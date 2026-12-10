@@ -25,5 +25,6 @@ CREATE UNIQUE INDEX ux_refresh_token_token_hash ON refresh_token (token_hash);
 CREATE INDEX ix_refresh_token_family_id ON refresh_token (family_id);
 
 -- 평문 원문 제거 (해시가 백필되었으므로 세션 검증에 원문은 더 이상 필요 없다)
-UPDATE refresh_token SET refresh_token = NULL WHERE refresh_token IS NOT NULL;
+-- 순서 주의: NULL을 쓰려면 NOT NULL을 먼저 해제해야 한다(반대 순서면 UPDATE가 실패한다, RPL-452 CI 확인).
 ALTER TABLE refresh_token ALTER COLUMN refresh_token DROP NOT NULL;
+UPDATE refresh_token SET refresh_token = NULL WHERE refresh_token IS NOT NULL;
