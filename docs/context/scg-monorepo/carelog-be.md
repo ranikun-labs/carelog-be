@@ -4,6 +4,8 @@ last_updated: 2026-06-24
 branch: refactor/scg-monorepo
 ---
 
+> RPL-510: `carelog-gateway` 모듈은 삭제됨. 실제 Gateway는 platform-services에 있다. 아래 `carelog-gateway` 내용은 과거 설계 기록이다.
+
 ## 현재 상태
 
 | 작업 | 상태 | 비고 |

@@ -1,5 +1,7 @@
 # SCG(Spring Cloud Gateway) 도입 트러블슈팅
 
+> RPL-510: `carelog-gateway` 모듈은 삭제됨. 실제 Gateway는 platform-services에 있다. 아래 `carelog-gateway` 내용은 과거 설계 기록이다.
+
 ## 배경
 
 carelog 서비스는 온프레미스 BE(Spring Boot, 8080)와 EC2 Gateway(Spring Cloud Gateway, 9000)를 Gradle 멀티모듈 모노레포로 구성했다.

@@ -1,5 +1,7 @@
 # carelog 레포지토리 구조 설계 결정
 
+> RPL-510: `carelog-gateway` 모듈은 삭제됨. 실제 Gateway는 platform-services에 있다. 아래 `carelog-gateway` 내용은 과거 설계 기록이다.
+
 > 작성일: 2026-03-18
 
 ---

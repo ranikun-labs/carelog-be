@@ -564,13 +564,7 @@ Core 불변식과 정책을 사람이 먼저 결정하고, Codex는 그 결정�
 
 ### Gateway PR #34 `d367a243...`
 
-- `carelog-gateway/src/main/kotlin/carelog/gateway/config/GatewayConfig.kt`
-- `carelog-gateway/src/main/kotlin/carelog/gateway/filter/JwtGlobalFilter.kt`
-- `carelog-gateway/src/main/kotlin/carelog/gateway/filter/OAuthPublicRequestMatcher.kt`
-- `carelog-gateway/src/main/kotlin/carelog/gateway/filter/OAuthRateLimitFailureClosedFilter.kt`
-- `carelog-gateway/src/main/kotlin/carelog/gateway/ratelimit/OAuthClientIpKeyResolver.kt`
-- `carelog-gateway/src/main/kotlin/carelog/gateway/ratelimit/OAuthFailClosedRateLimiter.kt`
-- `carelog-gateway/src/main/resources/application.yml`
+- `carelog-gateway` 모듈 삭제됨 (RPL-510). 실제 Gateway는 platform-services에 있다. 아래는 과거 PR 기록이다.
 
 ### Finance FE `master@8634e460...`
 
