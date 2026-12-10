@@ -135,11 +135,19 @@ jobs:
           [[ "$applied" =~ ^[0-9a-f]{40}$ ]] \
             || { echo "Migration blocked: $DB_APPLIED_SHA_PARAM is missing or a placeholder (not a 40-char SHA)" >&2; exit 1; }
           dir=carelog-be/src/main/resources/db/migration
-          if git cat-file -e "${applied}^{commit}" 2>/dev/null && git merge-base --is-ancestor "$applied" "$GITHUB_SHA"; then
-            if git diff --quiet "$applied" "$GITHUB_SHA" -- "$dir/"; then pending=false; else pending=true; fi
-          else
-            pending=true   # unknown base: run migrate (Flyway is a no-op when nothing is pending); validate still gates
-          fi
+          # Fail-closed: an applied SHA missing from fetched history is not guessed as "pending" (same rule as the record step).
+          git cat-file -e "${applied}^{commit}" 2>/dev/null \
+            || { echo "Migration blocked: applied SHA $applied is not in fetched history" >&2; exit 1; }
+          # merge-base --is-ancestor exit codes: 0 = ancestor, 1 = not ancestor, other = error. Capture under set +e.
+          set +e
+          git merge-base --is-ancestor "$applied" "$GITHUB_SHA"; anc=$?
+          set -e
+          case "$anc" in
+            0) if git diff --quiet "$applied" "$GITHUB_SHA" -- "$dir/"; then pending=false; else pending=true; fi ;;
+            # Not an ancestor (diverged or newer): run migrate (Flyway is a no-op when nothing is pending); validate still gates.
+            1) pending=true ;;
+            *) echo "Migration blocked: merge-base failed for applied SHA $applied (exit $anc)" >&2; exit 1 ;;
+          esac
           echo "Applied SHA from SSM: $applied (pending=$pending)"
           echo "pending=$pending" >> "$GITHUB_OUTPUT"
       - name: Snapshot Aurora cluster before migration
@@ -215,13 +223,34 @@ jobs:
             echo "SSM already records $GITHUB_SHA; no write needed"
             exit 0
           fi
-          if [[ "$current" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "${current}^{commit}" 2>/dev/null \
-             && git merge-base --is-ancestor "$GITHUB_SHA" "$current"; then
-            echo "SSM already newer, not rolling back (SSM=$current, this run=$GITHUB_SHA)"
-            exit 0
+          # Write rules (fail-closed): write only if SSM is the seed placeholder or a proper ancestor of GITHUB_SHA.
+          # Every other case stops with exit 1 and no write: non-SHA value, SHA missing from history, merge-base error, diverged.
+          if [[ "$current" != "PLACEHOLDER-SEED-REQUIRED" ]]; then
+            [[ "$current" =~ ^[0-9a-f]{40}$ ]] \
+              || { echo "Record blocked: $DB_APPLIED_SHA_PARAM is neither the seed placeholder nor a 40-char SHA; not overwriting" >&2; exit 1; }
+            git cat-file -e "${current}^{commit}" 2>/dev/null \
+              || { echo "Record blocked: SSM SHA $current is not in fetched history; not overwriting" >&2; exit 1; }
+            # merge-base exit codes: 0 = true, 1 = false, other = error. Capture under set +e so -e does not abort early.
+            set +e
+            git merge-base --is-ancestor "$current" "$GITHUB_SHA"; fwd=$?
+            git merge-base --is-ancestor "$GITHUB_SHA" "$current"; back=$?
+            set -e
+            if [[ "$fwd" -gt 1 || "$back" -gt 1 ]]; then
+              echo "Record blocked: merge-base failed comparing SSM SHA $current with $GITHUB_SHA (exit $fwd/$back); not overwriting" >&2
+              exit 1
+            fi
+            if [[ "$back" == 0 ]]; then
+              echo "SSM already newer, not rolling back (SSM=$current, this run=$GITHUB_SHA)"
+              exit 0
+            fi
+            if [[ "$fwd" != 0 ]]; then
+              echo "Record blocked: SSM SHA $current diverged from $GITHUB_SHA (neither ancestor nor descendant); not overwriting" >&2
+              exit 1
+            fi
+            # Reaching here: SSM SHA is a proper ancestor of GITHUB_SHA. Write.
           fi
-          # Reaching here: SSM is a placeholder, an ancestor of this commit, or an unknown SHA. Write as before.
-          aws ssm put-parameter --name "$DB_APPLIED_SHA_PARAM" --type String --overwrite --value "$GITHUB_SHA" >/dev/null
+          aws ssm put-parameter --name "$DB_APPLIED_SHA_PARAM" --type String --overwrite --value "$GITHUB_SHA" >/dev/null \
+            || { echo "Record failed: SSM write failed" >&2; exit 1; }
           readback=$(aws ssm get-parameter --name "$DB_APPLIED_SHA_PARAM" --query Parameter.Value --output text)
           [[ "$readback" == "$GITHUB_SHA" ]] || { echo "Record failed: SSM read-back does not match this commit" >&2; exit 1; }
           echo "Recorded validated SHA $GITHUB_SHA in $DB_APPLIED_SHA_PARAM"
