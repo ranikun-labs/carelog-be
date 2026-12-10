@@ -43,8 +43,9 @@ jobs:
       - name: Run Carelog backend tests
         run: ./gradlew :carelog-be:test --no-daemon --stacktrace --console=plain
 
-  # RPL-387: DEV migrations run before publish/deploy. Build job pushes the per-commit Flyway image (publish env),
-  # run job takes a snapshot, runs migrate then validate as ECS one-off tasks (deploy env). Fail-closed.
+  # RPL-387: DEV migrations run before publish/deploy. migrate-build only pushes the per-commit Flyway image (publish env);
+  # it has no DB or SSM access. migrate-run (deploy env) decides pending from the SSM applied SHA, takes a snapshot,
+  # runs migrate then validate as ECS one-off tasks, and records this commit in SSM only after validate passes. Fail-closed.
   migrate-build:
     if: ${{ (github.event_name == 'push' || inputs.deploy_enabled) && github.repository == 'ranikun-labs/carelog-be' && github.ref == 'refs/heads/dev' }}
     needs: test
@@ -56,27 +57,12 @@ jobs:
       id-token: write
     outputs:
       image: ${{ steps.image.outputs.image }}
-      pending: ${{ steps.pending.outputs.pending }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Decide whether migration files changed since the operator-confirmed applied SHA
-        id: pending
-        env:
-          DB_APPLIED_SHA: ${{ vars.DB_APPLIED_SHA_CARELOG }}
-        run: |
-          set -euo pipefail
-          dir=carelog-be/src/main/resources/db/migration
-          if [[ "$DB_APPLIED_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "${DB_APPLIED_SHA}^{commit}" 2>/dev/null \
-             && git merge-base --is-ancestor "$DB_APPLIED_SHA" "$GITHUB_SHA"; then
-            if git diff --quiet "$DB_APPLIED_SHA" "$GITHUB_SHA" -- "$dir/"; then pending=false; else pending=true; fi
-          else
-            pending=true   # unknown base: fail closed, run migrate (Flyway is a no-op when nothing is pending)
-          fi
-          echo "pending=$pending" >> "$GITHUB_OUTPUT"
       - uses: aws-actions/configure-aws-credentials@00943011d9042930efac3dcd3a170e4273319bc8 # v5.1.0
         with:
           role-to-assume: ${{ vars.DEV_PUBLISHER_ROLE_ARN }}
@@ -126,15 +112,38 @@ jobs:
       MIGRATE_SUBNETS: ${{ vars.DEV_MIGRATE_SUBNET_IDS }}
       MIGRATE_SG: ${{ vars.DEV_MIGRATE_SECURITY_GROUP_ID }}
       MIGRATE_IMAGE: ${{ needs.migrate-build.outputs.image }}
-      MIGRATE_PENDING: ${{ needs.migrate-build.outputs.pending }}
+      DB_APPLIED_SHA_PARAM: /ranikun/dev/carelog/db-applied-sha
     steps:
+      # Git history is needed to diff migrations against the applied SHA, so this job checks out too.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
       - uses: aws-actions/configure-aws-credentials@00943011d9042930efac3dcd3a170e4273319bc8 # v5.1.0
         with:
           role-to-assume: ${{ vars.DEV_DEPLOYER_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
           allowed-account-ids: ${{ vars.DEV_AWS_ACCOUNT_ID }}
+      - name: Decide whether migration is pending (applied SHA from SSM)
+        id: pending
+        run: |
+          set -euo pipefail
+          # Fail-closed: SSM read failure, missing parameter, or a placeholder (not 40-char hex) stops migrate and release.
+          applied=$(aws ssm get-parameter --name "$DB_APPLIED_SHA_PARAM" --query Parameter.Value --output text) \
+            || { echo "Migration blocked: cannot read $DB_APPLIED_SHA_PARAM from SSM" >&2; exit 1; }
+          [[ "$applied" =~ ^[0-9a-f]{40}$ ]] \
+            || { echo "Migration blocked: $DB_APPLIED_SHA_PARAM is missing or a placeholder (not a 40-char SHA)" >&2; exit 1; }
+          dir=carelog-be/src/main/resources/db/migration
+          if git cat-file -e "${applied}^{commit}" 2>/dev/null && git merge-base --is-ancestor "$applied" "$GITHUB_SHA"; then
+            if git diff --quiet "$applied" "$GITHUB_SHA" -- "$dir/"; then pending=false; else pending=true; fi
+          else
+            pending=true   # unknown base: run migrate (Flyway is a no-op when nothing is pending); validate still gates
+          fi
+          echo "Applied SHA from SSM: $applied (pending=$pending)"
+          echo "pending=$pending" >> "$GITHUB_OUTPUT"
       - name: Snapshot Aurora cluster before migration
-        if: env.MIGRATE_PENDING != 'false'
+        if: ${{ steps.pending.outputs.pending != 'false' }}
         run: |
           set -Eeuo pipefail
           [[ "$ACCOUNT" =~ ^[0-9]{12}$ && "$DB_CLUSTER_ID" =~ ^[a-z][a-z0-9-]{0,62}$ ]] || { echo "Migration blocked: DEV account or DB cluster variable is missing" >&2; exit 1; }
@@ -143,6 +152,8 @@ jobs:
           aws rds wait db-cluster-snapshot-available --db-cluster-snapshot-identifier "$snap"
           echo "Pre-migration snapshot: $snap"
       - name: Register this commit's migration revision and run tasks
+        env:
+          MIGRATE_PENDING: ${{ steps.pending.outputs.pending }}
         run: |
           set -Eeuo pipefail
           [[ -n "$CLUSTER" && -n "$MIGRATE_SUBNETS" && -n "$MIGRATE_SG" && "$MIGRATE_IMAGE" == "$ACCOUNT.dkr.ecr.$REGION.amazonaws.com/"*"@sha256:"* ]] \
@@ -190,6 +201,17 @@ jobs:
           # Post-check always runs: validate fails on any pending or failed migration (fail-closed).
           run_one validate
 
+      # Write trigger = validate exit 0 only. This step has the default success() condition, so any earlier failure
+      # (migrate, validate, timeout, SSM read) skips it and the SSM value stays at the previous applied SHA.
+      - name: Record validated commit as applied SHA in SSM
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Record blocked: GITHUB_SHA is malformed" >&2; exit 1; }
+          aws ssm put-parameter --name "$DB_APPLIED_SHA_PARAM" --type String --overwrite --value "$GITHUB_SHA" >/dev/null
+          readback=$(aws ssm get-parameter --name "$DB_APPLIED_SHA_PARAM" --query Parameter.Value --output text)
+          [[ "$readback" == "$GITHUB_SHA" ]] || { echo "Record failed: SSM read-back does not match this commit" >&2; exit 1; }
+          echo "Recorded validated SHA $GITHUB_SHA in $DB_APPLIED_SHA_PARAM"
+
   release:
     needs: [test, migrate-run]
     # Fail-closed: publish runs only if the migration gate passed, or when no migration is requested (publish-only).
@@ -207,7 +229,11 @@ jobs:
       test_sha: ${{ github.sha }}
       # Stale-commit check: this run deploys only if dev is still at the tested SHA.
       deploy_ref: dev
-      # Operator-confirmed applied migration SHA (repository variable, set by Owner after running V10 manually).
+      # TODO(RPL-387 W5): after the platform-infra PR (deployer SSM get/put + reusable input db_applied_sha_ssm_parameter) merges,
+      #   repin the uses: SHA above and switch to `db_applied_sha_ssm_parameter: /ranikun/dev/carelog/db-applied-sha`,
+      #   then delete the db_applied_sha line below and the DB_APPLIED_SHA_CARELOG variable.
+      # Dual-source transition window (until W5): migrate gating reads SSM (migrate-run). This input still reads the
+      #   repository variable so the current deploy behavior is unchanged. The two sources can diverge; see .github/DEV_RELEASE.md.
       # Empty or unreachable value skips the deploy (publish still runs); it does not fail the run.
       db_applied_sha: ${{ vars.DB_APPLIED_SHA_CARELOG }}
       # Repo-root paths of Carelog Flyway migrations (Dockerfile context is the repo root).

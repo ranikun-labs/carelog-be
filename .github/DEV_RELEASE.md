@@ -5,8 +5,12 @@
 ## 실행 순서
 
 1. `test`: dispatch/push SHA에서 백엔드 테스트를 실행한다.
-2. `migrate-build`: 마이그레이션 파일이 `DB_APPLIED_SHA_CARELOG` 이후 바뀌었는지 판단하고, 바뀌었으면 Flyway 마이그레이션 이미지를 빌드해 ECR에 push한다.
-3. `migrate-run`: 마이그레이션 대상이면 Aurora 클러스터 스냅샷을 먼저 뜬 뒤, 같은 커밋의 마이그레이션 태스크를 ECS one-off 태스크로 실행한다. 실패하면 뒤 단계로 넘어가지 않는다(fail-closed).
+2. `migrate-build`: 이 커밋의 Flyway 마이그레이션 이미지를 빌드해 ECR에 push한다. DB와 SSM에는 접근하지 않는다.
+3. `migrate-run`(deploy 권한):
+   - SSM 파라미터 `/ranikun/dev/carelog/db-applied-sha`에서 "적용 완료" SHA를 읽는다. 읽기 실패, 파라미터 없음, placeholder(40자리 hex가 아닌 값)면 마이그레이션과 릴리즈를 모두 중단한다(fail-closed).
+   - 읽은 SHA 이후 마이그레이션 파일이 바뀌었는지 판단한다. 바뀌었으면 Aurora 스냅샷을 먼저 뜬 뒤 `migrate`를 실행한다.
+   - 항상 `validate`를 실행한다. `validate`가 exit 0으로 끝난 경우에만 이 커밋 SHA를 SSM에 기록한다(read-back 확인 포함). 어느 단계든 실패하면 SSM 값은 그대로 둔다.
+   - 실패하면 뒤 `release` 단계로 넘어가지 않는다.
 4. `release`: 공용 `platform-infra` 워크플로로 `carelog-be/Dockerfile`을 빌드해 digest를 게시하고, 배포가 허용되면 DEV에 배포한다.
 
 `concurrency`로 직렬화한다. 같은 ref의 run은 서로 취소하지 않고 끝까지 기다리며, 대기 중인 run은 최신 push로 대체된다. 마이그레이션 태스크는 별도 그룹 `dev-carelog-db-migrate`로 한 번에 하나만 돈다.
@@ -15,18 +19,45 @@
 
 | 변수 | 용도 |
 |---|---|
-| `DB_APPLIED_SHA_CARELOG` | 운영자가 확인한 "마이그레이션 적용 완료" 커밋 SHA(40자리 hex) |
+|---|---|
+| `DB_APPLIED_SHA_CARELOG` | **전환 중에만 남아 있음.** 현재는 `release` 입력(`db_applied_sha`)으로만 넘어간다. 마이그레이션 게이트는 더 이상 이 변수를 읽지 않는다(아래 참고) |
 | `DEV_DB_CLUSTER_ID` | 스냅샷을 뜰 Aurora 클러스터 ID |
 | `DEV_MIGRATE_SUBNET_IDS` | 마이그레이션 ECS 태스크를 띄울 서브넷 |
 | `DEV_MIGRATE_SECURITY_GROUP_ID` | 마이그레이션 ECS 태스크의 보안 그룹 |
 
 마이그레이션 태스크는 `assignPublicIp=ENABLED`로 실행된다. 서브넷이 공개(IGW만 있고 NAT 없음)이므로 ECR 이미지 pull과 Secrets Manager 접근에 공인 IP가 필요하다. 인바운드 트래픽은 보안 그룹으로 막는다.
 
-## 주의: `DB_APPLIED_SHA_CARELOG` 갱신
+## 적용 SHA의 원천: SSM 파라미터
 
-- 마이그레이션을 DEV DB에 적용한 뒤에는 운영자가 이 변수를 그 적용 커밋 SHA로 갱신해야 한다.
-- 갱신하지 않으면 값이 없거나 유효하지 않을 때 `pending=true`(fail-closed)가 되어, push마다 스냅샷이 새로 뜨고 마이그레이션이 다시 실행된다.
-- 스냅샷 정리(오래된 `carelog-pre-migrate-*` 삭제)는 이 워크플로 범위 밖이며 별도로 처리한다.
+- 파라미터: `/ranikun/dev/carelog/db-applied-sha` (타입 `String`, 값은 40자리 커밋 SHA).
+- 읽기·쓰기는 모두 `migrate-run`의 deployer 역할이 한다. publisher 역할에는 SSM 권한을 주지 않는다.
+- 쓰기는 `validate`가 성공한 뒤에만 일어난다. 실패 경로에서는 쓰지 않는다.
+
+### 전환 구간 (이중 소스, W5 전까지)
+
+- 마이그레이션 게이트: SSM 값을 읽는다. 변수 `DB_APPLIED_SHA_CARELOG`는 보지 않는다.
+- 배포 입력(`release`의 `db_applied_sha`): 아직 변수 `DB_APPLIED_SHA_CARELOG`를 넘긴다. `platform-infra` 재사용 워크플로가 이 값을 쓰므로 현재 배포 동작을 보존하기 위함이다.
+- 두 값은 `migrate-run`이 성공할 때마다 SSM만 갱신되어 어긋날 수 있다. 변수는 자동으로 갱신되지 않는다.
+- 어긋난 상태에서 `platform-infra`가 배포를 건너뛰거나 다른 판단을 할 수 있다. 전환 구간에는 배포 로그와 두 값을 함께 확인한다.
+- W5(`platform-infra` PR 머지 후 재사용 워크플로 repin + `db_applied_sha_ssm_parameter` 입력 전환)가 끝나면 이 이중 소스가 사라진다.
+
+### 선행 조건과 Owner 승인 작업 (순서 고정)
+
+1. `platform-infra` PR을 머지·적용해 deployer 역할에 `ssm:GetParameter`, `ssm:PutParameter`를 준다. 이 순서가 깨지면 `migrate-run`이 매 push마다 실패하고 DEV 배포가 막힌다(fail-closed).
+2. SSM 파라미터를 만들고 시드한다. **Owner 승인이 필요한 수동 작업이다.** 시드 값은 Owner가 확인한 현재 적용 SHA(변수 `DB_APPLIED_SHA_CARELOG`의 값)와 같아야 한다. placeholder를 그대로 두면 파이프라인이 중단된다.
+   - 시드 전 현재 값을 확인한다: `aws ssm get-parameter --name /ranikun/dev/carelog/db-applied-sha --query Parameter.Value --output text`
+   - 시드: `aws ssm put-parameter --name /ranikun/dev/carelog/db-applied-sha --type String --overwrite --value <Owner가 확인한 40자리 SHA>`
+3. 이 변경을 머지한다.
+4. 머지 후 첫 `migrate-run` 성공(SSM 값이 새 커밋 SHA로 바뀌고 read-back 통과)을 확인한다.
+5. W5 완료 후, 검증된 run이 있으면 변수 `DB_APPLIED_SHA_CARELOG`를 삭제한다. 삭제 전 `db_applied_sha` 입력이 남아 있지 않은지 확인한다.
+
+스냅샷 정리(오래된 `carelog-pre-migrate-*` 삭제)는 이 워크플로 범위 밖이며 별도로 처리한다.
+
+## 주의: SSM 값이 틀렸거나 없을 때
+
+- SSM 읽기 실패, 파라미터 없음, placeholder이면 `migrate-run`이 중단되고 `release`는 실행되지 않는다. 스냅샷·마이그레이션도 돌지 않는다.
+- SSM 값이 유효한 SHA이지만 현재 커밋의 조상이 아니면 `pending=true`가 되어 마이그레이션을 다시 실행한다. 이때도 `validate`가 최종 게이트다.
+- `validate` 성공 후 SSM 쓰기가 실패하면 `migrate-run`이 실패로 끝나 배포가 막힌다. DB는 이미 적용된 상태이므로 다음 run은 중복 스냅샷과 no-op migrate를 거쳐 값을 다시 기록한다.
 
 ## 기타
 
