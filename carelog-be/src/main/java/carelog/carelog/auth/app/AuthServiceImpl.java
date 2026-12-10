@@ -25,6 +25,7 @@ public class AuthServiceImpl implements AuthService {
     private final TokenBlacklistPort tokenBlacklistPort;
     private final Clock clock;
     private final AuthTokenIssuanceService authTokenIssuanceService;
+    private final AccountStatusPort accountStatusPort;
 
     @Autowired
     public AuthServiceImpl(
@@ -34,7 +35,8 @@ public class AuthServiceImpl implements AuthService {
             JwtTokenProvider jwtTokenProvider,
             TokenBlacklistPort tokenBlacklistPort,
             Clock clock,
-            AuthTokenIssuanceService authTokenIssuanceService
+            AuthTokenIssuanceService authTokenIssuanceService,
+            AccountStatusPort accountStatusPort
     ) {
         this.credentialPort = credentialPort;
         this.crmIdentityProjectionPort = crmIdentityProjectionPort;
@@ -43,6 +45,7 @@ public class AuthServiceImpl implements AuthService {
         this.tokenBlacklistPort = tokenBlacklistPort;
         this.clock = clock;
         this.authTokenIssuanceService = authTokenIssuanceService;
+        this.accountStatusPort = accountStatusPort;
     }
 
     /**
@@ -54,7 +57,8 @@ public class AuthServiceImpl implements AuthService {
             TokenSessionPort tokenSessionPort,
             JwtTokenProvider jwtTokenProvider,
             TokenBlacklistPort tokenBlacklistPort,
-            Clock clock
+            Clock clock,
+            AccountStatusPort accountStatusPort
     ) {
         this(
                 credentialPort,
@@ -63,7 +67,8 @@ public class AuthServiceImpl implements AuthService {
                 jwtTokenProvider,
                 tokenBlacklistPort,
                 clock,
-                new AuthTokenIssuanceService(jwtTokenProvider, tokenSessionPort)
+                new AuthTokenIssuanceService(jwtTokenProvider, tokenSessionPort),
+                accountStatusPort
         );
     }
 
@@ -73,6 +78,11 @@ public class AuthServiceImpl implements AuthService {
     public LoginResponse login(LoginRequest request) {
         // 1. 인증 (인증 실패는 Port가 기존과 동일하게 INVALID_CREDENTIALS로 매핑)
         UserPrincipal principal = credentialPort.authenticate(request.userId(), request.password());
+
+        // 1-1. 비활성 계정은 비밀번호가 맞아도 잘못된 자격증명과 같은 응답으로 거부한다(계정 존재 노출 방지, RPL-452).
+        if (!accountStatusPort.isActive(principal.getAccountId())) {
+            throw new CustomException(ExceptionStatus.INVALID_CREDENTIALS);
+        }
 
         // 2. 토큰 생성과 Refresh Session 교체는 Password/OAuth 공통 유스케이스에 위임한다.
         var tokens = authTokenIssuanceService.issueForPrincipal(principal);
@@ -91,8 +101,10 @@ public class AuthServiceImpl implements AuthService {
         log.info("로그아웃: {}", accountId);
     }
 
+    // noRollbackFor: 재사용 감지·만료·비활성 처리는 폐기/삭제를 커밋한 뒤 예외로 응답해야 한다.
+    // 기본 롤백이면 폐기가 함께 취소되어 탈취된 토큰이 살아남는다(RPL-452).
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = CustomException.class)
     public TokenRefreshResponse refreshToken(TokenRefreshRequest request) {
         String refreshToken = request.refreshToken();
 
@@ -110,9 +122,16 @@ public class AuthServiceImpl implements AuthService {
             throw new CustomException(ExceptionStatus.INVALID_REFRESH_TOKEN);
         }
 
-        // 3. Session 조회 (조회 키는 요청으로 받은 기존 raw refresh token)
+        // 3. Session 조회 (원문은 해시로만 조회하고 행을 잠근다, 로그·예외에 토큰 값을 넣지 않는다)
         RefreshSession session = tokenSessionPort.findByToken(refreshToken)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.REFRESH_TOKEN_NOT_FOUND));
+
+        // 3-1. 재사용 감지: 이미 회전되었거나 폐기된 토큰이 다시 제출되면 같은 family를 모두 폐기한다.
+        if (session.used()) {
+            tokenSessionPort.revokeFamily(session);
+            log.warn("Refresh Token 재사용 감지 - family 폐기, accountId: {}", accountId);
+            throw new CustomException(ExceptionStatus.INVALID_REFRESH_TOKEN);
+        }
 
         // 4. 만료 여부 검증 (만료 시 Session 삭제 후 예외 — 기존 삭제 순서 보존)
         if (OffsetDateTime.now(clock).isAfter(session.expiresAt())) {
@@ -122,6 +141,12 @@ public class AuthServiceImpl implements AuthService {
 
         // 5. accountId 일치 여부 검증
         if (!session.accountId().equals(accountId)) {
+            throw new CustomException(ExceptionStatus.INVALID_REFRESH_TOKEN);
+        }
+
+        // 5-1. 계정 상태 검증: 비활성이면 이 계정의 세션을 모두 지우고 거부한다.
+        if (!accountStatusPort.isActive(accountId)) {
+            tokenSessionPort.deleteForAccount(accountId);
             throw new CustomException(ExceptionStatus.INVALID_REFRESH_TOKEN);
         }
 

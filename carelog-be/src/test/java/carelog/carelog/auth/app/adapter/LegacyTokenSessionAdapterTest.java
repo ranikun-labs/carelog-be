@@ -1,5 +1,6 @@
 package carelog.carelog.auth.app.adapter;
 
+import carelog.carelog.auth.app.RefreshTokenHasher;
 import carelog.carelog.auth.app.port.RefreshSession;
 import carelog.carelog.auth.domain.RefreshToken;
 import carelog.carelog.auth.domain.RefreshTokenRepository;
@@ -13,19 +14,29 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/**
+ * RPL-452 이후 LegacyTokenSessionAdapter 계약: 원문 미저장(해시만), 회전은 새 행 + consumed 표시,
+ * 재사용 시 family 폐기, 예외·상태에 원문 미노출.
+ */
 @ExtendWith(MockitoExtension.class)
 class LegacyTokenSessionAdapterTest {
 
     private static final UUID ACCOUNT_ID = UUID.fromString("33333333-3333-3333-3333-333333333333");
+    private static final UUID FAMILY_ID = UUID.fromString("66666666-6666-6666-6666-666666666666");
+    private static final String RAW_OLD = "raw-old-token-SECRET-MARKER";
+    private static final String RAW_NEW = "raw-new-token-SECRET-MARKER";
 
     @Mock private RefreshTokenRepository refreshTokenRepository;
 
@@ -36,20 +47,21 @@ class LegacyTokenSessionAdapterTest {
         adapter = new LegacyTokenSessionAdapter(refreshTokenRepository);
     }
 
-    private RefreshToken newRefreshToken(UUID accountId, String token, OffsetDateTime expiresAt) {
+    private RefreshToken newRefreshToken(String rawToken, OffsetDateTime expiresAt) {
         return RefreshToken.builder()
-                .accountId(accountId)
-                .refreshToken(token)
+                .tokenHash(RefreshTokenHasher.sha256Hex(rawToken))
+                .familyId(FAMILY_ID)
+                .accountId(ACCOUNT_ID)
                 .tokenExpiresAt(expiresAt)
                 .build();
     }
 
-    @DisplayName("replaceForAccount는 기존 Account의 토큰을 삭제한 뒤 신규 토큰을 저장하는 순서를 보존한다")
+    @DisplayName("replaceForAccount는 기존 토큰을 삭제한 뒤 신규 토큰을 '해시로만' 새 family에 저장한다")
     @Test
-    void replaceForAccount_deletesThenSavesInOrder() {
+    void replaceForAccount_deletesThenSavesHashNotRawToken() {
         OffsetDateTime expiresAt = OffsetDateTime.parse("2026-08-01T00:00:00Z");
 
-        adapter.replaceForAccount(ACCOUNT_ID, "new-token", expiresAt);
+        adapter.replaceForAccount(ACCOUNT_ID, RAW_NEW, expiresAt);
 
         InOrder inOrder = inOrder(refreshTokenRepository);
         inOrder.verify(refreshTokenRepository).deleteByAccountId(ACCOUNT_ID);
@@ -58,62 +70,111 @@ class LegacyTokenSessionAdapterTest {
 
         RefreshToken saved = captor.getValue();
         assertThat(saved.getAccountId()).isEqualTo(ACCOUNT_ID);
-        assertThat(saved.getRefreshToken()).isEqualTo("new-token");
+        assertThat(saved.getTokenHash()).isEqualTo(RefreshTokenHasher.sha256Hex(RAW_NEW));
+        // 저장값은 원문과 달라야 한다
+        assertThat(saved.getTokenHash()).isNotEqualTo(RAW_NEW);
+        assertThat(saved.getFamilyId()).isNotNull();
         assertThat(saved.getTokenExpiresAt()).isEqualTo(expiresAt);
+        assertThat(saved.isUsed()).isFalse();
     }
 
-    @DisplayName("findByToken은 RefreshToken Entity를 RefreshSession으로 매핑한다")
+    @DisplayName("findByToken은 원문을 해시로 조회해 RefreshSession(원문 없음)으로 매핑한다")
     @Test
-    void findByToken_mapsEntityToRefreshSession() {
+    void findByToken_lookupsByHashAndMapsWithoutRawToken() {
         OffsetDateTime expiresAt = OffsetDateTime.parse("2026-08-01T00:00:00Z");
-        RefreshToken entity = newRefreshToken(ACCOUNT_ID, "raw-token", expiresAt);
-        when(refreshTokenRepository.findByRefreshToken("raw-token")).thenReturn(Optional.of(entity));
+        RefreshToken entity = newRefreshToken(RAW_OLD, expiresAt);
+        when(refreshTokenRepository.findByTokenHash(RefreshTokenHasher.sha256Hex(RAW_OLD)))
+                .thenReturn(Optional.of(entity));
 
-        Optional<RefreshSession> result = adapter.findByToken("raw-token");
+        Optional<RefreshSession> result = adapter.findByToken(RAW_OLD);
 
         assertThat(result).isPresent();
-        assertThat(result.get().tokenValue()).isEqualTo("raw-token");
+        assertThat(result.get().tokenHash()).isEqualTo(RefreshTokenHasher.sha256Hex(RAW_OLD));
+        assertThat(result.get().toString()).doesNotContain(RAW_OLD);
         assertThat(result.get().accountId()).isEqualTo(ACCOUNT_ID);
+        assertThat(result.get().familyId()).isEqualTo(FAMILY_ID);
         assertThat(result.get().expiresAt()).isEqualTo(expiresAt);
+        assertThat(result.get().used()).isFalse();
     }
 
-    @DisplayName("findByToken은 저장된 토큰이 없으면 빈 Optional을 반환한다")
+    @DisplayName("findByToken은 저장된 해시가 없으면 빈 Optional을 반환한다")
     @Test
     void findByToken_missing_returnsEmpty() {
-        when(refreshTokenRepository.findByRefreshToken("missing-token")).thenReturn(Optional.empty());
+        when(refreshTokenRepository.findByTokenHash(RefreshTokenHasher.sha256Hex("missing-token")))
+                .thenReturn(Optional.empty());
 
         assertThat(adapter.findByToken("missing-token")).isEmpty();
     }
 
-    @DisplayName("rotate는 Entity를 다시 조회해 토큰/만료시각을 갱신하고 별도 save를 호출하지 않는다")
+    @DisplayName("이미 회전된 행을 조회하면 used=true로 매핑되어 재사용을 알 수 있다")
     @Test
-    void rotate_updatesReloadedEntity() {
-        OffsetDateTime oldExpiry = OffsetDateTime.parse("2026-08-01T00:00:00Z");
-        OffsetDateTime newExpiry = OffsetDateTime.parse("2026-08-15T00:00:00Z");
-        RefreshToken entity = newRefreshToken(ACCOUNT_ID, "old-token", oldExpiry);
-        RefreshSession session = new RefreshSession("old-token", ACCOUNT_ID, oldExpiry);
-        when(refreshTokenRepository.findByRefreshToken("old-token")).thenReturn(Optional.of(entity));
+    void findByToken_consumedRow_isMappedAsUsed() {
+        RefreshToken entity = newRefreshToken(RAW_OLD, OffsetDateTime.parse("2026-08-01T00:00:00Z"));
+        entity.markConsumed(OffsetDateTime.parse("2026-07-21T00:00:00Z"));
+        when(refreshTokenRepository.findByTokenHash(RefreshTokenHasher.sha256Hex(RAW_OLD)))
+                .thenReturn(Optional.of(entity));
 
-        adapter.rotate(session, "new-token", newExpiry);
-
-        assertThat(entity.getRefreshToken()).isEqualTo("new-token");
-        assertThat(entity.getTokenExpiresAt()).isEqualTo(newExpiry);
-        verify(refreshTokenRepository, never()).save(entity);
+        assertThat(adapter.findByToken(RAW_OLD).orElseThrow().used()).isTrue();
     }
 
-    @DisplayName("rotate는 세션의 만료 여부를 스스로 판단하지 않고, 이미 만료된 Entity도 그대로 갱신한다")
+    @DisplayName("rotate는 기존 행을 consumed로 표시하고 같은 family에 신규 해시 행을 추가한다(기존 행 덮어쓰기 없음)")
     @Test
-    void rotate_doesNotCheckExpiryItself() {
-        OffsetDateTime expiredAt = OffsetDateTime.parse("2020-01-01T00:00:00Z");
+    void rotate_marksOldConsumedAndInsertsNewRowInSameFamily() {
+        OffsetDateTime oldExpiry = OffsetDateTime.parse("2026-08-01T00:00:00Z");
         OffsetDateTime newExpiry = OffsetDateTime.parse("2026-08-15T00:00:00Z");
-        RefreshToken alreadyExpiredEntity = newRefreshToken(ACCOUNT_ID, "expired-token", expiredAt);
-        RefreshSession session = new RefreshSession("expired-token", ACCOUNT_ID, expiredAt);
-        when(refreshTokenRepository.findByRefreshToken("expired-token")).thenReturn(Optional.of(alreadyExpiredEntity));
+        RefreshToken current = newRefreshToken(RAW_OLD, oldExpiry);
+        RefreshSession session = new RefreshSession(
+                RefreshTokenHasher.sha256Hex(RAW_OLD), ACCOUNT_ID, FAMILY_ID, oldExpiry, false);
+        when(refreshTokenRepository.findByTokenHash(RefreshTokenHasher.sha256Hex(RAW_OLD)))
+                .thenReturn(Optional.of(current));
 
-        adapter.rotate(session, "new-token", newExpiry);
+        adapter.rotate(session, RAW_NEW, newExpiry);
 
-        assertThat(alreadyExpiredEntity.getRefreshToken()).isEqualTo("new-token");
-        assertThat(alreadyExpiredEntity.getTokenExpiresAt()).isEqualTo(newExpiry);
+        assertThat(current.getConsumedAt()).isNotNull();
+        assertThat(current.getTokenHash()).isEqualTo(RefreshTokenHasher.sha256Hex(RAW_OLD));
+        ArgumentCaptor<RefreshToken> captor = ArgumentCaptor.forClass(RefreshToken.class);
+        verify(refreshTokenRepository).save(captor.capture());
+        RefreshToken inserted = captor.getValue();
+        assertThat(inserted).isNotSameAs(current);
+        assertThat(inserted.getTokenHash()).isEqualTo(RefreshTokenHasher.sha256Hex(RAW_NEW));
+        assertThat(inserted.getFamilyId()).isEqualTo(FAMILY_ID);
+        assertThat(inserted.getAccountId()).isEqualTo(ACCOUNT_ID);
+        assertThat(inserted.getTokenExpiresAt()).isEqualTo(newExpiry);
+        assertThat(inserted.isUsed()).isFalse();
+    }
+
+    @DisplayName("rotate 대상 행이 없으면 예외 메시지에 원문 토큰이나 해시를 넣지 않는다")
+    @Test
+    void rotate_missingRow_messageHasNoTokenText() {
+        RefreshSession session = new RefreshSession(
+                RefreshTokenHasher.sha256Hex(RAW_OLD), ACCOUNT_ID, FAMILY_ID, OffsetDateTime.now(), false);
+        when(refreshTokenRepository.findByTokenHash(RefreshTokenHasher.sha256Hex(RAW_OLD)))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> adapter.rotate(session, RAW_NEW, OffsetDateTime.now()))
+                .isInstanceOf(IllegalStateException.class)
+                .satisfies(e -> {
+                    assertThat(e.getMessage()).doesNotContain(RAW_OLD).doesNotContain(RAW_NEW);
+                    assertThat(e.getMessage()).doesNotContain(RefreshTokenHasher.sha256Hex(RAW_OLD));
+                });
+    }
+
+    @DisplayName("revokeFamily는 같은 family의 모든 행을 revoked로 표시한다(재사용 감지 시 family 전체 폐기)")
+    @Test
+    void revokeFamily_revokesEveryRowOfFamily() {
+        RefreshToken active = newRefreshToken(RAW_NEW, OffsetDateTime.parse("2026-08-15T00:00:00Z"));
+        RefreshToken consumed = newRefreshToken(RAW_OLD, OffsetDateTime.parse("2026-08-01T00:00:00Z"));
+        consumed.markConsumed(OffsetDateTime.parse("2026-07-21T00:00:00Z"));
+        when(refreshTokenRepository.findByFamilyId(FAMILY_ID)).thenReturn(List.of(consumed, active));
+        RefreshSession session = new RefreshSession(
+                RefreshTokenHasher.sha256Hex(RAW_OLD), ACCOUNT_ID, FAMILY_ID, OffsetDateTime.now(), true);
+
+        adapter.revokeFamily(session);
+
+        assertThat(active.getRevokedAt()).isNotNull();
+        assertThat(active.isUsed()).isTrue();
+        assertThat(consumed.getRevokedAt()).isNotNull();
+        verify(refreshTokenRepository, never()).delete(any());
     }
 
     @DisplayName("deleteForAccount는 RefreshTokenRepository.deleteByAccountId에 위임한다")
@@ -124,13 +185,14 @@ class LegacyTokenSessionAdapterTest {
         verify(refreshTokenRepository).deleteByAccountId(ACCOUNT_ID);
     }
 
-    @DisplayName("delete는 세션을 다시 조회해 Entity 기준으로 삭제한다")
+    @DisplayName("delete는 해시로 행을 다시 조회해 Entity 기준으로 삭제한다")
     @Test
-    void delete_reloadsEntityThenDeletes() {
-        OffsetDateTime expiresAt = OffsetDateTime.parse("2026-08-01T00:00:00Z");
-        RefreshToken entity = newRefreshToken(ACCOUNT_ID, "raw-token", expiresAt);
-        RefreshSession session = new RefreshSession("raw-token", ACCOUNT_ID, expiresAt);
-        when(refreshTokenRepository.findByRefreshToken("raw-token")).thenReturn(Optional.of(entity));
+    void delete_reloadsByHashThenDeletes() {
+        RefreshToken entity = newRefreshToken(RAW_OLD, OffsetDateTime.parse("2026-08-01T00:00:00Z"));
+        RefreshSession session = new RefreshSession(
+                RefreshTokenHasher.sha256Hex(RAW_OLD), ACCOUNT_ID, FAMILY_ID, OffsetDateTime.now(), false);
+        when(refreshTokenRepository.findByTokenHash(RefreshTokenHasher.sha256Hex(RAW_OLD)))
+                .thenReturn(Optional.of(entity));
 
         adapter.delete(session);
 
