@@ -49,7 +49,19 @@ public class LegacyTokenSessionAdapter implements TokenSessionPort {
                         entity.getTokenHash().getBytes(StandardCharsets.UTF_8),
                         hash.getBytes(StandardCharsets.UTF_8)));
         if (byHash.isPresent()) {
-            return byHash.map(this::toSession);
+            RefreshToken entity = byHash.get();
+            // 구 코드 회전은 평문만 바꾸고 해시는 이전 토큰을 가리킨 채 둔다. 해시로 찾은 행의 현재 평문이
+            // 제시 토큰과 다르면 제시 토큰은 이미 넘어간 토큰이다. 회전 대상이 아니라 재사용으로 판정한다.
+            // 비교는 상수 시간으로 한다. 소모·폐기 행은 평문이 자리표라서 여기서도 재사용으로 잡힌다.
+            boolean currentPlaintextMatches = MessageDigest.isEqual(
+                    entity.getRefreshToken().getBytes(StandardCharsets.UTF_8),
+                    rawToken.getBytes(StandardCharsets.UTF_8));
+            RefreshSession session = toSession(entity);
+            if (!currentPlaintextMatches) {
+                return Optional.of(new RefreshSession(
+                        session.tokenHash(), session.accountId(), session.familyId(), session.expiresAt(), true));
+            }
+            return Optional.of(session);
         }
 
         // 구 코드 호환: 해시가 없거나 낡은 행을 평문으로 찾는다. 소모·폐기 행은 평문이 자리표라서 여기서 잡히지 않는다.
