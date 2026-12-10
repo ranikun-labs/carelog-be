@@ -12,8 +12,8 @@ import java.util.UUID;
 public interface UserService {
     UserResponse createManager(ManagerCreateRequest request);
     UserResponse createCustomer(CustomerCreateRequest request, UserPrincipal userDetails);
-    UserResponse findUserByUserId(String userId);
-    UserResponse findUserByEmail(String email);
+    UserResponse findUserByUserId(String userId, UserPrincipal requester);
+    UserResponse findUserByEmail(String email, UserPrincipal requester);
     UserResponse updateUser(UUID publicId, UserUpdateRequest request, UserPrincipal requester);
     void deleteUser(UUID publicId, UserPrincipal requester);
 

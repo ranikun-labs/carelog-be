@@ -31,7 +31,8 @@ public class UserServiceImpl implements UserService {
                 .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
     }
 
-    // 매니저 계정 수정·삭제는 본인만 가능하다. 남의 계정(같은 조직 포함)은 존재 여부를 숨기려고 404로 답한다.
+    // 매니저 계정 조회·수정·삭제는 본인만 가능하다. 남의 계정(같은 조직 포함)은 존재 여부를 숨기려고 404로 답한다.
+    // 조회 경로(RPL-476)도 같은 규칙이다: 같은 조직 매니저·고객 행의 개인정보를 돌려주지 않는다.
     // 서비스 계층에서 강제해 Controller를 거치지 않는 호출에도 적용된다.
     private void requireSelf(User target, UserPrincipal requester) {
         if (requester == null || requester.getPublicId() == null
@@ -90,16 +91,18 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
-    public UserResponse findUserByUserId(String userId) {
+    public UserResponse findUserByUserId(String userId, UserPrincipal requester) {
         User user = userRepository.findByUserId(userId)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
+        requireSelf(user, requester);
         return UserResponse.from(user);
     }
 
     @Override
-    public UserResponse findUserByEmail(String email) {
+    public UserResponse findUserByEmail(String email, UserPrincipal requester) {
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
+        requireSelf(user, requester);
         return UserResponse.from(user);
     }
 
