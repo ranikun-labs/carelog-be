@@ -152,19 +152,23 @@ class RefreshTokenRotationIntegrationTest {
     }
 
     @Test
-    @DisplayName("저장 값은 원문이 아닌 해시이며, 원문 토큰 값은 어떤 행에도 없다")
+    @DisplayName("해시 컬럼에는 원문이 없고 해시로 행을 찾는다(1단계: 구 코드 호환 평문은 함께 남는다)")
     void storedValueIsHashNotRawToken() {
         createManagerAndLogin("rpl452-hash");
         String raw = authService.login(new LoginRequest(loginUserId, PASSWORD)).refreshToken();
 
-        Integer rawCount = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM refresh_token WHERE token_hash = ? OR refresh_token = ?",
-                Integer.class, raw, raw);
-        assertThat(rawCount).isZero();
+        // 해시 컬럼에는 원문이 없고, 해시로 행을 찾을 수 있어야 한다.
+        Integer rawInHashColumn = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM refresh_token WHERE token_hash = ?", Integer.class, raw);
+        assertThat(rawInHashColumn).isZero();
         Integer hashedRows = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM refresh_token WHERE token_hash = ?", Integer.class,
                 RefreshTokenHasher.sha256Hex(raw));
         assertThat(hashedRows).isEqualTo(1);
+        // 1단계 호환: 구 코드 롤백을 위해 유효 토큰의 평문은 함께 남는다(2단계에서 제거).
+        Integer plaintextRows = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM refresh_token WHERE refresh_token = ?", Integer.class, raw);
+        assertThat(plaintextRows).isEqualTo(1);
     }
 
     @Test
