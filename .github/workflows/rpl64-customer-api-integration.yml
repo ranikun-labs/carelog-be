@@ -107,6 +107,11 @@ jobs:
             --tests 'carelog.carelog.user.*' \
             --tests 'carelog.carelog.identity.ManagerRegistrationAndLoginIntegrationTest' \
             --tests 'carelog.carelog.identity.PasswordChangeRollbackIntegrationTest' \
+            --tests 'carelog.carelog.auth.integration.RefreshTokenRotationIntegrationTest' \
+            --tests 'carelog.carelog.auth.integration.OAuthExistingAccountAuthenticationIntegrationTest' \
+            --tests 'carelog.carelog.auth.app.RefreshTokenHardeningTest' \
+            --tests 'carelog.carelog.auth.app.AuthServiceImplCharacterizationTest' \
+            --tests 'carelog.carelog.auth.app.adapter.LegacyTokenSessionAdapterTest' \
             --no-daemon --stacktrace --console=plain
 
       - name: Verify RPL-465 permission tests executed and passed
@@ -123,6 +128,12 @@ jobs:
               "carelog.carelog.user.app.UserServiceImplTest",
               "carelog.carelog.identity.ManagerRegistrationAndLoginIntegrationTest",
               "carelog.carelog.identity.PasswordChangeRollbackIntegrationTest",
+              # RPL-452: 토큰 회전·재사용 폐기·비활성 계정 차단의 실행 증거(0건·skipped는 실패로 본다)
+              "carelog.carelog.auth.integration.RefreshTokenRotationIntegrationTest",
+              "carelog.carelog.auth.app.RefreshTokenHardeningTest",
+              "carelog.carelog.auth.app.adapter.LegacyTokenSessionAdapterTest",
+              "carelog.carelog.auth.app.AuthServiceImplCharacterizationTest",
+              "carelog.carelog.auth.integration.OAuthExistingAccountAuthenticationIntegrationTest",
           ]
           failed = False
           for fqn in required:
