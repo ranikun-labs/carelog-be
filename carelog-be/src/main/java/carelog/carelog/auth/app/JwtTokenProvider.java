@@ -43,6 +43,8 @@ public class JwtTokenProvider {
         Instant now = Instant.now(clock);
         return Jwts.builder()
                 .subject(accountId.toString())
+                // RPL-452: Access 토큰임을 표시한다(Core 발급 토큰과 같은 클레임 이름). 전환 기간 동안 Gateway는 클레임 부재를 허용한다.
+                .claim("token_use", "access")
                 .claim("organizationId", organizationId.toString())
                 .claim("role", role)
                 .claim("publicId", publicId.toString())
@@ -55,14 +57,15 @@ public class JwtTokenProvider {
     /**
      * Refresh Token 생성. subject는 Access Token과 동일하게 accountId다.
      * RPL-452: {@code jti}로 같은 초에 발급된 토큰도 서로 다른 문자열이 되게 하고(회전 중 해시 충돌 방지),
-     * {@code typ=refresh}로 Refresh 용도를 표시한다(하류 Access 검증에서 거부 근거로 쓸 수 있다).
+     * {@code token_use=refresh}로 용도를 표시한다. 클레임 이름은 Core(FinanceReferenceJwtAccessTokenIssuer)와
+     * 맞춘 {@code token_use}다({@code typ}은 JOSE 헤더 이름과 겹쳐 쓰지 않는다).
      */
     public String generateRefreshToken(UUID accountId) {
         Instant now = Instant.now(clock);
         return Jwts.builder()
                 .id(UUID.randomUUID().toString())
                 .subject(accountId.toString())
-                .claim("typ", "refresh")
+                .claim("token_use", "refresh")
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusMillis(refreshTokenValidity)))
                 .signWith(secretKey)

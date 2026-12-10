@@ -144,7 +144,7 @@ class RefreshTokenHardeningTest {
         assertThat(RefreshTokenHasher.sha256Hex(RAW_TOKEN)).hasSize(64).isNotEqualTo(RAW_TOKEN);
     }
 
-    @DisplayName("refresh JWT는 jti와 typ=refresh를 담고, 같은 초에 발급돼도 문자열이 달라진다")
+    @DisplayName("refresh JWT는 jti와 token_use=refresh를, access JWT는 token_use=access를 담고, 같은 초에 발급돼도 문자열이 달라진다")
     @Test
     void refreshJwt_hasJtiAndTypAndIsUniquePerIssuance() {
         String secret = "test-signing-key-with-at-least-thirty-two-bytes-for-hs256";
@@ -159,7 +159,15 @@ class RefreshTokenHardeningTest {
                 .clock(() -> java.util.Date.from(FIXED_CLOCK.instant()))
                 .build().parseSignedClaims(first).getPayload();
         assertThat(claims.getId()).isNotBlank();
-        assertThat(claims.get("typ", String.class)).isEqualTo("refresh");
+        assertThat(claims.get("token_use", String.class)).isEqualTo("refresh");
         assertThat(first).isNotEqualTo(second);
+
+        String access = provider.generateAccessToken(
+                ACCOUNT_ID, UUID.randomUUID(), "MANAGER", UUID.randomUUID());
+        Claims accessClaims = Jwts.parser()
+                .verifyWith(Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8)))
+                .clock(() -> java.util.Date.from(FIXED_CLOCK.instant()))
+                .build().parseSignedClaims(access).getPayload();
+        assertThat(accessClaims.get("token_use", String.class)).isEqualTo("access");
     }
 }
