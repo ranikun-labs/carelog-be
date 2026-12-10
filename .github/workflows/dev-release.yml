@@ -207,6 +207,20 @@ jobs:
         run: |
           set -Eeuo pipefail
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Record blocked: GITHUB_SHA is malformed" >&2; exit 1; }
+          # Re-read SSM right before the write (fresh call, not the value from the pending step), so a re-run of an
+          # older failed run cannot roll the applied SHA back. Read failure fails the step (fail-closed, no blind write).
+          current=$(aws ssm get-parameter --name "$DB_APPLIED_SHA_PARAM" --query Parameter.Value --output text) \
+            || { echo "Record blocked: cannot re-read $DB_APPLIED_SHA_PARAM before write" >&2; exit 1; }
+          if [[ "$current" == "$GITHUB_SHA" ]]; then
+            echo "SSM already records $GITHUB_SHA; no write needed"
+            exit 0
+          fi
+          if [[ "$current" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "${current}^{commit}" 2>/dev/null \
+             && git merge-base --is-ancestor "$GITHUB_SHA" "$current"; then
+            echo "SSM already newer, not rolling back (SSM=$current, this run=$GITHUB_SHA)"
+            exit 0
+          fi
+          # Reaching here: SSM is a placeholder, an ancestor of this commit, or an unknown SHA. Write as before.
           aws ssm put-parameter --name "$DB_APPLIED_SHA_PARAM" --type String --overwrite --value "$GITHUB_SHA" >/dev/null
           readback=$(aws ssm get-parameter --name "$DB_APPLIED_SHA_PARAM" --query Parameter.Value --output text)
           [[ "$readback" == "$GITHUB_SHA" ]] || { echo "Record failed: SSM read-back does not match this commit" >&2; exit 1; }

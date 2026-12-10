@@ -32,6 +32,7 @@
 - 파라미터: `/ranikun/dev/carelog/db-applied-sha` (타입 `String`, 값은 40자리 커밋 SHA).
 - 읽기·쓰기는 모두 `migrate-run`의 deployer 역할이 한다. publisher 역할에는 SSM 권한을 주지 않는다.
 - 쓰기는 `validate`가 성공한 뒤에만 일어난다. 실패 경로에서는 쓰지 않는다.
+- 쓰기 직전에 SSM을 다시 읽는다. 저장된 SHA가 이 커밋과 같거나 이 커밋보다 새것(이 커밋의 자손)이면 쓰지 않는다. 이전 실패 run을 재실행해도 SSM이 과거 SHA로 되돌아가지 않는다. 재읽기가 실패하면 step이 실패한다(fail-closed).
 
 ### 전환 구간 (이중 소스, W5 전까지)
 
@@ -42,6 +43,8 @@
 - W5(`platform-infra` PR 머지 후 재사용 워크플로 repin + `db_applied_sha_ssm_parameter` 입력 전환)가 끝나면 이 이중 소스가 사라진다.
 
 ### 선행 조건과 Owner 승인 작업 (순서 고정)
+
+- [ ] 머지 순서 확인: `platform-infra` IAM PR 머지·적용 → Owner 시드 → 이 PR 머지
 
 1. `platform-infra` PR을 머지·적용해 deployer 역할에 `ssm:GetParameter`, `ssm:PutParameter`를 준다. 이 순서가 깨지면 `migrate-run`이 매 push마다 실패하고 DEV 배포가 막힌다(fail-closed).
 2. SSM 파라미터를 만들고 시드한다. **Owner 승인이 필요한 수동 작업이다.** 시드 값은 Owner가 확인한 현재 적용 SHA(변수 `DB_APPLIED_SHA_CARELOG`의 값)와 같아야 한다. placeholder를 그대로 두면 파이프라인이 중단된다.
