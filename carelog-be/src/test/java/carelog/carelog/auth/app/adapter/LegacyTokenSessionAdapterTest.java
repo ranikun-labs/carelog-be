@@ -224,6 +224,26 @@ class LegacyTokenSessionAdapterTest {
         verify(refreshTokenRepository, never()).delete(any());
     }
 
+    @DisplayName("구 코드 회전으로 해시(OLD)와 평문(NEW)이 어긋난 행에 OLD를 제시하면 재사용(used=true)으로 판정한다")
+    @Test
+    void findByToken_staleHashPresentedOldToken_isTreatedAsUsed() {
+        RefreshToken rotatedByOldCode = RefreshToken.builder()
+                .refreshToken(RAW_NEW)
+                .tokenHash(RefreshTokenHasher.sha256Hex(RAW_OLD))
+                .familyId(FAMILY_ID)
+                .accountId(ACCOUNT_ID)
+                .tokenExpiresAt(OffsetDateTime.parse("2026-08-15T00:00:00Z"))
+                .build();
+        when(refreshTokenRepository.findByTokenHash(RefreshTokenHasher.sha256Hex(RAW_OLD)))
+                .thenReturn(Optional.of(rotatedByOldCode));
+
+        RefreshSession session = adapter.findByToken(RAW_OLD).orElseThrow();
+
+        // 제시 토큰(OLD)은 현재 평문(NEW)과 다르므로 이미 넘어간 토큰이다. 회전 대상이 아니라 재사용이다.
+        assertThat(session.used()).isTrue();
+        assertThat(session.familyId()).isEqualTo(FAMILY_ID);
+    }
+
     @DisplayName("deleteForAccount는 RefreshTokenRepository.deleteByAccountId에 위임한다")
     @Test
     void deleteForAccount_delegatesToRepository() {
