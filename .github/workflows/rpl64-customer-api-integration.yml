@@ -112,6 +112,7 @@ jobs:
             --tests 'carelog.carelog.auth.app.RefreshTokenHardeningTest' \
             --tests 'carelog.carelog.auth.app.AuthServiceImplCharacterizationTest' \
             --tests 'carelog.carelog.auth.app.adapter.LegacyTokenSessionAdapterTest' \
+            --tests 'carelog.carelog.migration.RefreshTokenExpandMigrationTest' \
             --no-daemon --stacktrace --console=plain
 
       - name: Verify RPL-465 permission tests executed and passed
@@ -134,6 +135,7 @@ jobs:
               "carelog.carelog.auth.app.adapter.LegacyTokenSessionAdapterTest",
               "carelog.carelog.auth.app.AuthServiceImplCharacterizationTest",
               "carelog.carelog.auth.integration.OAuthExistingAccountAuthenticationIntegrationTest",
+              "carelog.carelog.migration.RefreshTokenExpandMigrationTest",
           ]
           failed = False
           for fqn in required:

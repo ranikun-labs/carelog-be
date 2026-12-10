@@ -17,6 +17,13 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<RefreshToken> findByTokenHash(String tokenHash);
 
+    /**
+     * 구 코드 호환 경로: 해시가 없는 행(구 코드가 만든 행)을 평문으로 찾는다. 찾은 뒤 해시를 채우는 동작까지
+     * 같은 트랜잭션에서 잠긴 채로 이루어져야 하므로 잠금 조회를 쓴다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<RefreshToken> findByRefreshToken(String refreshToken);
+
     /** 잠그지 않는 조회. 트랜잭션 밖의 검증 코드(테스트 등)에서만 쓴다. 회전 경로는 위 잠금 조회를 쓴다. */
     Optional<RefreshToken> findFirstByTokenHash(String tokenHash);
 

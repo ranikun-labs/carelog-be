@@ -76,6 +76,48 @@ class LegacyTokenSessionAdapterTest {
         assertThat(saved.getFamilyId()).isNotNull();
         assertThat(saved.getTokenExpiresAt()).isEqualTo(expiresAt);
         assertThat(saved.isUsed()).isFalse();
+        // 1단계 호환: 구 코드 롤백을 위해 유효 토큰의 평문도 함께 쓴다(2단계에서 제거)
+        assertThat(saved.getRefreshToken()).isEqualTo(RAW_NEW);
+    }
+
+    @DisplayName("구 코드가 만든 행(해시·family NULL)은 평문 일치로 찾고, 그 자리에서 해시와 family를 채운다")
+    @Test
+    void findByToken_legacyRowWithNullHash_adoptsHashAndFamily() {
+        RefreshToken legacy = RefreshToken.builder()
+                .refreshToken(RAW_OLD)
+                .accountId(ACCOUNT_ID)
+                .tokenExpiresAt(OffsetDateTime.parse("2026-08-01T00:00:00Z"))
+                .build();
+        when(refreshTokenRepository.findByTokenHash(RefreshTokenHasher.sha256Hex(RAW_OLD)))
+                .thenReturn(Optional.empty());
+        when(refreshTokenRepository.findByRefreshToken(RAW_OLD)).thenReturn(Optional.of(legacy));
+
+        RefreshSession session = adapter.findByToken(RAW_OLD).orElseThrow();
+
+        assertThat(legacy.getTokenHash()).isEqualTo(RefreshTokenHasher.sha256Hex(RAW_OLD));
+        assertThat(legacy.getFamilyId()).isNotNull();
+        assertThat(session.tokenHash()).isEqualTo(RefreshTokenHasher.sha256Hex(RAW_OLD));
+        assertThat(session.familyId()).isEqualTo(legacy.getFamilyId());
+    }
+
+    @DisplayName("구 코드 회전으로 해시가 낡은 행도 평문이 제시 토큰과 같으면 현재 토큰 기준으로 해시를 고친다")
+    @Test
+    void findByToken_staleHashRowMatchedByPlaintext_repairsHash() {
+        RefreshToken stale = RefreshToken.builder()
+                .refreshToken(RAW_NEW)
+                .tokenHash(RefreshTokenHasher.sha256Hex(RAW_OLD))
+                .familyId(FAMILY_ID)
+                .accountId(ACCOUNT_ID)
+                .tokenExpiresAt(OffsetDateTime.parse("2026-08-15T00:00:00Z"))
+                .build();
+        when(refreshTokenRepository.findByTokenHash(RefreshTokenHasher.sha256Hex(RAW_NEW)))
+                .thenReturn(Optional.empty());
+        when(refreshTokenRepository.findByRefreshToken(RAW_NEW)).thenReturn(Optional.of(stale));
+
+        RefreshSession session = adapter.findByToken(RAW_NEW).orElseThrow();
+
+        assertThat(stale.getTokenHash()).isEqualTo(RefreshTokenHasher.sha256Hex(RAW_NEW));
+        assertThat(session.familyId()).isEqualTo(FAMILY_ID);
     }
 
     @DisplayName("findByToken은 원문을 해시로 조회해 RefreshSession(원문 없음)으로 매핑한다")
@@ -141,6 +183,9 @@ class LegacyTokenSessionAdapterTest {
         assertThat(inserted.getAccountId()).isEqualTo(ACCOUNT_ID);
         assertThat(inserted.getTokenExpiresAt()).isEqualTo(newExpiry);
         assertThat(inserted.isUsed()).isFalse();
+        // 소모된 행의 평문은 자리표로 바뀌어 구 코드가 이 토큰으로 회전할 수 없다. 새 행은 평문을 가진다.
+        assertThat(current.getRefreshToken()).startsWith("retired:").doesNotContain(RAW_OLD);
+        assertThat(inserted.getRefreshToken()).isEqualTo(RAW_NEW);
     }
 
     @DisplayName("rotate 대상 행이 없으면 예외 메시지에 원문 토큰이나 해시를 넣지 않는다")
@@ -174,6 +219,8 @@ class LegacyTokenSessionAdapterTest {
         assertThat(active.getRevokedAt()).isNotNull();
         assertThat(active.isUsed()).isTrue();
         assertThat(consumed.getRevokedAt()).isNotNull();
+        // 폐기된 행의 평문도 자리표가 되어 구 코드가 쓸 수 없다
+        assertThat(active.getRefreshToken()).startsWith("retired:").doesNotContain(RAW_NEW);
         verify(refreshTokenRepository, never()).delete(any());
     }
 

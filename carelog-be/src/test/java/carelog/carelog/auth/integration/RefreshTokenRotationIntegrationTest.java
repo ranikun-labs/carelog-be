@@ -3,6 +3,7 @@ package carelog.carelog.auth.integration;
 import carelog.carelog.CarelogApplication;
 import carelog.carelog.PostgreSqlTestContainerConfiguration;
 import carelog.carelog.auth.app.AuthService;
+import carelog.carelog.auth.app.JwtTokenProvider;
 import carelog.carelog.auth.app.RefreshTokenHasher;
 import carelog.carelog.auth.domain.RefreshTokenRepository;
 import carelog.carelog.auth.web.dto.request.LoginRequest;
@@ -24,6 +25,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -54,6 +56,7 @@ class RefreshTokenRotationIntegrationTest {
     @Autowired private AuthService authService;
     @Autowired private RefreshTokenRepository refreshTokenRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private JwtTokenProvider jwtTokenProvider;
 
     private UUID createManagerAndLogin(String prefix) {
         String userId = prefix + "-" + UUID.randomUUID().toString().substring(0, 8);
@@ -162,6 +165,32 @@ class RefreshTokenRotationIntegrationTest {
                 "SELECT COUNT(*) FROM refresh_token WHERE token_hash = ?", Integer.class,
                 RefreshTokenHasher.sha256Hex(raw));
         assertThat(hashedRows).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("구 코드가 쓴 해시 NULL 행(평문만 있음)도 신 코드가 갱신하고, 재제출은 재사용으로 거부한다")
+    void legacyRowWithNullHash_refreshesAdoptsHashAndDetectsReuse() {
+        UUID accountId = createManagerAndLogin("rpl452-legacy");
+        String raw = jwtTokenProvider.generateRefreshToken(accountId);
+        // 구 코드(1단계 이전 INSERT 형태)가 만든 행: 평문만 있고 token_hash·family_id가 없다
+        jdbcTemplate.update(
+                "INSERT INTO refresh_token (refresh_token, account_id, token_expires_at, created_at, updated_at) " +
+                        "VALUES (?, ?, ?, now(), now())",
+                raw, accountId, OffsetDateTime.now().plusDays(7));
+
+        TokenRefreshResponse refreshed = authService.refreshToken(new TokenRefreshRequest(raw));
+        assertThat(refreshed.refreshToken()).isNotBlank();
+
+        // 평문 일치로 찾은 행에 해시가 채워지고 소모 표시가 찍혔는지 확인한다
+        Integer adoptedAndConsumed = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM refresh_token WHERE token_hash = ? AND consumed_at IS NOT NULL " +
+                        "AND family_id IS NOT NULL",
+                Integer.class, RefreshTokenHasher.sha256Hex(raw));
+        assertThat(adoptedAndConsumed).isEqualTo(1);
+
+        assertThatThrownBy(() -> authService.refreshToken(new TokenRefreshRequest(raw)))
+                .isInstanceOf(CustomException.class)
+                .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.INVALID_REFRESH_TOKEN);
     }
 
     @Test
