@@ -1,5 +1,6 @@
 package carelog.carelog.migration;
 
+import carelog.carelog.auth.app.RefreshTokenHasher;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -279,16 +280,17 @@ class IdentityFoundationMigrationTest {
 
         try (Connection conn = DriverManager.getConnection(jdbcUrl, POSTGRES.getUsername(), POSTGRES.getPassword())) {
             try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT account_id FROM refresh_token WHERE refresh_token = ?")) {
-                ps.setString(1, "mapped-refresh-token");
+                    "SELECT account_id FROM refresh_token WHERE token_hash = ?")) {
+                // RPL-452: V11 이후 평문은 NULL이므로 해시로 행을 찾는다.
+                ps.setString(1, RefreshTokenHasher.sha256Hex("mapped-refresh-token"));
                 try (ResultSet rs = ps.executeQuery()) {
                     assertThat(rs.next()).isTrue();
                     assertThat(rs.getObject("account_id", UUID.class)).isEqualTo(managerPublicId);
                 }
             }
             try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT COUNT(*) FROM refresh_token WHERE refresh_token = ?")) {
-                ps.setString(1, "orphan-refresh-token");
+                    "SELECT COUNT(*) FROM refresh_token WHERE token_hash = ?")) {
+                ps.setString(1, RefreshTokenHasher.sha256Hex("orphan-refresh-token"));
                 try (ResultSet rs = ps.executeQuery()) {
                     assertThat(rs.next()).isTrue();
                     assertThat(rs.getInt(1)).isZero();
@@ -298,38 +300,45 @@ class IdentityFoundationMigrationTest {
             // account_id 없는 신규 세션은 DB 불변식 위반으로 저장되면 안 된다.
             assertThatThrownBy(() -> {
                 try (PreparedStatement ps = conn.prepareStatement(
-                        "INSERT INTO refresh_token (refresh_token, token_expires_at, created_at, updated_at) " +
-                                "VALUES (?, ?, ?, ?)")) {
-                    ps.setString(1, "missing-account-id-refresh-token");
-                    ps.setObject(2, now.plusDays(7));
-                    ps.setObject(3, now);
-                    ps.setObject(4, now);
+                        "INSERT INTO refresh_token (refresh_token, token_hash, family_id, token_expires_at, created_at, updated_at) " +
+                                "VALUES (?, ?, ?, ?, ?, ?)")) {
+                    // RPL-452: token_hash/family_id는 V11 이후 NOT NULL이므로 채운 뒤, account_id 누락만 검증한다.
+                    ps.setString(1, null);
+                    ps.setString(2, "missing-account-id-hash");
+                    ps.setObject(3, UUID.randomUUID());
+                    ps.setObject(4, now.plusDays(7));
+                    ps.setObject(5, now);
+                    ps.setObject(6, now);
                     ps.executeUpdate();
                 }
             }).isInstanceOf(Exception.class);
 
             // user_id의 NOT NULL은 해제되지만 account_id가 있으면 신규 세션은 저장 가능해야 한다.
             try (PreparedStatement ps = conn.prepareStatement(
-                    "INSERT INTO refresh_token (refresh_token, account_id, token_expires_at, created_at, updated_at) " +
-                            "VALUES (?, ?, ?, ?, ?)")) {
-                ps.setString(1, "no-login-id-refresh-token");
-                ps.setObject(2, managerPublicId);
-                ps.setObject(3, now.plusDays(7));
-                ps.setObject(4, now);
-                ps.setObject(5, now);
+                    "INSERT INTO refresh_token (refresh_token, token_hash, family_id, account_id, token_expires_at, created_at, updated_at) " +
+                            "VALUES (?, ?, ?, ?, ?, ?, ?)")) {
+                ps.setString(1, null);
+                ps.setString(2, "no-login-id-hash");
+                ps.setObject(3, UUID.randomUUID());
+                ps.setObject(4, managerPublicId);
+                ps.setObject(5, now.plusDays(7));
+                ps.setObject(6, now);
+                ps.setObject(7, now);
                 ps.executeUpdate();
             }
 
             // 존재하지 않는 accountId는 FK가 차단하고, account_id 조회 인덱스는 유지돼야 한다.
             assertThatThrownBy(() -> {
                 try (PreparedStatement ps = conn.prepareStatement(
-                        "INSERT INTO refresh_token (refresh_token, account_id, token_expires_at, created_at, updated_at) " +
-                                "VALUES (?, ?, ?, ?, ?)")) {
-                    ps.setString(1, "unknown-account-refresh-token");
-                    ps.setObject(2, UUID.randomUUID());
-                    ps.setObject(3, now.plusDays(7));
-                    ps.setObject(4, now);
-                    ps.setObject(5, now);
+                        "INSERT INTO refresh_token (refresh_token, token_hash, family_id, account_id, token_expires_at, created_at, updated_at) " +
+                                "VALUES (?, ?, ?, ?, ?, ?, ?)")) {
+                    ps.setString(1, null);
+                    ps.setString(2, "unknown-account-hash");
+                    ps.setObject(3, UUID.randomUUID());
+                    ps.setObject(4, UUID.randomUUID());
+                    ps.setObject(5, now.plusDays(7));
+                    ps.setObject(6, now);
+                    ps.setObject(7, now);
                     ps.executeUpdate();
                 }
             }).isInstanceOf(Exception.class);

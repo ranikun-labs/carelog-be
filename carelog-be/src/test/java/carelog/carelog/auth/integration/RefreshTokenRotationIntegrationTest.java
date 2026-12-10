@@ -1,0 +1,182 @@
+package carelog.carelog.auth.integration;
+
+import carelog.carelog.CarelogApplication;
+import carelog.carelog.PostgreSqlTestContainerConfiguration;
+import carelog.carelog.auth.app.AuthService;
+import carelog.carelog.auth.app.RefreshTokenHasher;
+import carelog.carelog.auth.domain.RefreshTokenRepository;
+import carelog.carelog.auth.web.dto.request.LoginRequest;
+import carelog.carelog.auth.web.dto.request.TokenRefreshRequest;
+import carelog.carelog.auth.web.dto.response.LoginResponse;
+import carelog.carelog.auth.web.dto.response.TokenRefreshResponse;
+import carelog.carelog.common.web.exception.CustomException;
+import carelog.carelog.common.web.exception.ExceptionStatus;
+import carelog.carelog.user.app.UserService;
+import carelog.carelog.user.domain.ManagerType;
+import carelog.carelog.user.domain.User;
+import carelog.carelog.user.domain.UserRepository;
+import carelog.carelog.user.web.dto.ManagerCreateRequest;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * RPL-452 DB 수준 검증(Testcontainers PostgreSQL, CI에서 실행).
+ * 동시 refresh 중 하나만 성공, 재사용 시 family 전체 폐기(폐기가 예외 뒤에도 커밋됨), 비활성 계정 차단,
+ * 저장 값이 해시이고 원문이 없음을 확인한다.
+ */
+@SpringBootTest(classes = CarelogApplication.class)
+@ActiveProfiles("test")
+@Import(PostgreSqlTestContainerConfiguration.class)
+class RefreshTokenRotationIntegrationTest {
+
+    private static final String PASSWORD = "password123!";
+
+    @Autowired private UserService userService;
+    @Autowired private UserRepository userRepository;
+    @Autowired private AuthService authService;
+    @Autowired private RefreshTokenRepository refreshTokenRepository;
+    @Autowired private JdbcTemplate jdbcTemplate;
+
+    private UUID createManagerAndLogin(String prefix) {
+        String userId = prefix + "-" + UUID.randomUUID().toString().substring(0, 8);
+        userService.createManager(new ManagerCreateRequest(
+                userId, userId + "@example.com", PASSWORD, "RPL-452 테스트",
+                ManagerType.PHYSICAL_THERAPIST, null, null));
+        User user = userRepository.findByUserId(userId).orElseThrow();
+        loginUserId = userId;
+        return user.getAccountId();
+    }
+
+    private String loginUserId;
+
+    @Test
+    @DisplayName("같은 refresh token으로 동시에 두 번 갱신하면 정확히 한 요청만 성공하고 나머지는 401이다")
+    void concurrentRefreshWithSameToken_onlyOneSucceeds() throws Exception {
+        createManagerAndLogin("rpl452-race");
+        String refresh = authService.login(new LoginRequest(loginUserId, PASSWORD)).refreshToken();
+
+        int threads = 2;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<Object>> results = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                Callable<Object> call = () -> {
+                    start.await(10, TimeUnit.SECONDS);
+                    try {
+                        return authService.refreshToken(new TokenRefreshRequest(refresh));
+                    } catch (CustomException e) {
+                        return e;
+                    }
+                };
+                results.add(pool.submit(call));
+            }
+            start.countDown();
+
+            long successes = 0;
+            long unauthorized = 0;
+            for (Future<Object> f : results) {
+                Object r = f.get(30, TimeUnit.SECONDS);
+                if (r instanceof TokenRefreshResponse) {
+                    successes++;
+                } else if (r instanceof CustomException e
+                        && e.getExceptionStatus() == ExceptionStatus.INVALID_REFRESH_TOKEN) {
+                    unauthorized++;
+                }
+            }
+            assertThat(successes).isEqualTo(1);
+            assertThat(unauthorized).isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+        }
+        // 원래 토큰 행은 소모(consumed) 또는 폐기(revoked) 상태여야 한다.
+        Integer unusedOriginal = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM refresh_token WHERE token_hash = ? AND consumed_at IS NULL AND revoked_at IS NULL",
+                Integer.class, RefreshTokenHasher.sha256Hex(refresh));
+        assertThat(unusedOriginal).isZero();
+
+    }
+
+    @Test
+    @DisplayName("회전된 토큰을 재사용하면 family 전체를 폐기하고, 최신 토큰도 이후 401이 된다")
+    void reuseOfRotatedToken_revokesWholeFamilyAndPersists() {
+        createManagerAndLogin("rpl452-reuse");
+        LoginResponse login = authService.login(new LoginRequest(loginUserId, PASSWORD));
+        String first = login.refreshToken();
+
+        TokenRefreshResponse second = authService.refreshToken(new TokenRefreshRequest(first));
+        String latest = second.refreshToken();
+
+        // 이미 회전된 first를 재사용 -> 401, family 폐기
+        assertThatThrownBy(() -> authService.refreshToken(new TokenRefreshRequest(first)))
+                .isInstanceOf(CustomException.class)
+                .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.INVALID_REFRESH_TOKEN)
+                .satisfies(e -> assertThat(((Throwable) e).getMessage()).doesNotContain(first, latest));
+
+        // 폐기는 예외 뒤에도 커밋되어야 하므로, 정상 발급되었던 최신 토큰도 이제 거부된다
+        assertThatThrownBy(() -> authService.refreshToken(new TokenRefreshRequest(latest)))
+                .isInstanceOf(CustomException.class)
+                .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.INVALID_REFRESH_TOKEN);
+
+        // family 전체(first, latest)의 행이 모두 revoked_at을 가져야 한다
+        Integer activeInFamily = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM refresh_token WHERE revoked_at IS NULL AND family_id = " +
+                        "(SELECT family_id FROM refresh_token WHERE token_hash = ?)",
+                Integer.class, RefreshTokenHasher.sha256Hex(first));
+        assertThat(activeInFamily).isZero();
+        Integer firstRevoked = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM refresh_token WHERE token_hash = ? AND revoked_at IS NOT NULL",
+                Integer.class, RefreshTokenHasher.sha256Hex(first));
+        assertThat(firstRevoked).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("저장 값은 원문이 아닌 해시이며, 원문 토큰 값은 어떤 행에도 없다")
+    void storedValueIsHashNotRawToken() {
+        createManagerAndLogin("rpl452-hash");
+        String raw = authService.login(new LoginRequest(loginUserId, PASSWORD)).refreshToken();
+
+        Integer rawCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM refresh_token WHERE token_hash = ? OR refresh_token = ?",
+                Integer.class, raw, raw);
+        assertThat(rawCount).isZero();
+        Integer hashedRows = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM refresh_token WHERE token_hash = ?", Integer.class,
+                RefreshTokenHasher.sha256Hex(raw));
+        assertThat(hashedRows).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("비활성 계정은 로그인과 갱신 모두 거부되고, 기존 토큰은 401이 된다")
+    void inactiveAccount_cannotLoginOrRefresh() {
+        UUID accountId = createManagerAndLogin("rpl452-inactive");
+        String raw = authService.login(new LoginRequest(loginUserId, PASSWORD)).refreshToken();
+
+        jdbcTemplate.update("UPDATE platform_accounts SET status = 'INACTIVE' WHERE id = ?", accountId);
+
+        assertThatThrownBy(() -> authService.login(new LoginRequest(loginUserId, PASSWORD)))
+                .isInstanceOf(CustomException.class)
+                .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.INVALID_CREDENTIALS);
+        assertThatThrownBy(() -> authService.refreshToken(new TokenRefreshRequest(raw)))
+                .isInstanceOf(CustomException.class)
+                .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.INVALID_REFRESH_TOKEN);
+    }
+}
