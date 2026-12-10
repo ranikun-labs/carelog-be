@@ -3,6 +3,7 @@ package carelog.carelog.auth.integration;
 import carelog.carelog.CarelogApplication;
 import carelog.carelog.PostgreSqlTestContainerConfiguration;
 import carelog.carelog.auth.app.AuthTokenIssuanceService;
+import carelog.carelog.auth.app.RefreshTokenHasher;
 import carelog.carelog.auth.app.oauth.OAuthLoginService;
 import carelog.carelog.auth.app.oauth.OAuthProviderRegistry;
 import carelog.carelog.auth.app.port.AuthTokenBundle;
@@ -82,7 +83,7 @@ class OAuthExistingAccountAuthenticationIntegrationTest {
             AuthTokenBundle tokens = authenticated.tokens();
             assertThat(authenticated.accountId()).isEqualTo(user.getAccountId());
             assertThat(tokens.accessToken()).isNotBlank();
-            assertThat(refreshTokenRepository.findByRefreshToken(tokens.refreshToken()))
+            assertThat(refreshTokenRepository.findByTokenHash(RefreshTokenHasher.sha256Hex(tokens.refreshToken())))
                     .hasValueSatisfying(session -> assertThat(session.getAccountId()).isEqualTo(user.getAccountId()));
         });
     }

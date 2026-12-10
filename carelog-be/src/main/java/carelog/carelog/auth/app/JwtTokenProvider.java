@@ -54,11 +54,15 @@ public class JwtTokenProvider {
 
     /**
      * Refresh Token 생성. subject는 Access Token과 동일하게 accountId다.
+     * RPL-452: {@code jti}로 같은 초에 발급된 토큰도 서로 다른 문자열이 되게 하고(회전 중 해시 충돌 방지),
+     * {@code typ=refresh}로 Refresh 용도를 표시한다(하류 Access 검증에서 거부 근거로 쓸 수 있다).
      */
     public String generateRefreshToken(UUID accountId) {
         Instant now = Instant.now(clock);
         return Jwts.builder()
+                .id(UUID.randomUUID().toString())
                 .subject(accountId.toString())
+                .claim("typ", "refresh")
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusMillis(refreshTokenValidity)))
                 .signWith(secretKey)
@@ -83,14 +87,15 @@ public class JwtTokenProvider {
                     .build()
                     .parseSignedClaims(token);
             return true;
+        // RPL-452: 예외 메시지(파서가 토큰 조각을 담을 수 있음)는 로그에 남기지 않고 예외 종류만 남긴다.
         } catch (SecurityException | MalformedJwtException e) {
-            log.error("Invalid JWT signature: {}", e.getMessage());
+            log.error("Invalid JWT signature: {}", e.getClass().getSimpleName());
         } catch (ExpiredJwtException e) {
-            log.error("Expired JWT token: {}", e.getMessage());
+            log.error("Expired JWT token: {}", e.getClass().getSimpleName());
         } catch (UnsupportedJwtException e) {
-            log.error("Unsupported JWT token: {}", e.getMessage());
+            log.error("Unsupported JWT token: {}", e.getClass().getSimpleName());
         } catch (IllegalArgumentException e) {
-            log.error("JWT claims string is empty: {}", e.getMessage());
+            log.error("JWT claims string is empty: {}", e.getClass().getSimpleName());
         }
         return false;
     }

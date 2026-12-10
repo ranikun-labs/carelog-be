@@ -1,5 +1,6 @@
 package carelog.carelog.auth.app;
 
+import carelog.carelog.auth.app.port.AccountStatusPort;
 import carelog.carelog.auth.app.port.CRMIdentityClaims;
 import carelog.carelog.auth.app.port.CRMIdentityProjectionPort;
 import carelog.carelog.auth.app.port.CredentialPort;
@@ -55,12 +56,14 @@ class AuthServiceImplCharacterizationTest {
     private static final UUID PUBLIC_ID = UUID.fromString("22222222-2222-2222-2222-222222222222");
     // CRM UserRole.MANAGER.name()과 동일한 문자열. 경계 밖 CRM enum을 import하지 않는다.
     private static final String ROLE = "MANAGER";
+    private static final UUID FAMILY_ID = UUID.fromString("55555555-5555-5555-5555-555555555555");
 
     @Mock private CredentialPort credentialPort;
     @Mock private CRMIdentityProjectionPort crmIdentityProjectionPort;
     @Mock private TokenSessionPort tokenSessionPort;
     @Mock private JwtTokenProvider jwtTokenProvider;
     @Mock private TokenBlacklistPort tokenBlacklistPort;
+    @Mock private AccountStatusPort accountStatusPort;
 
     private AuthServiceImpl authService;
 
@@ -68,7 +71,7 @@ class AuthServiceImplCharacterizationTest {
     void setUp() {
         authService = new AuthServiceImpl(
                 credentialPort, crmIdentityProjectionPort, tokenSessionPort,
-                jwtTokenProvider, tokenBlacklistPort, FIXED_CLOCK
+                jwtTokenProvider, tokenBlacklistPort, FIXED_CLOCK, accountStatusPort
         );
     }
 
@@ -82,8 +85,9 @@ class AuthServiceImplCharacterizationTest {
         };
     }
 
+    // RPL-452: 세션은 원문이 아니라 해시로 식별한다. 테스트 입력 토큰의 해시를 세션 키로 쓴다.
     private RefreshSession newSession(UUID accountId, String token, OffsetDateTime expiresAt) {
-        return new RefreshSession(token, accountId, expiresAt);
+        return new RefreshSession(RefreshTokenHasher.sha256Hex(token), accountId, FAMILY_ID, expiresAt, false);
     }
 
     // 5.1 로그인 성공
@@ -99,6 +103,7 @@ class AuthServiceImplCharacterizationTest {
         when(jwtTokenProvider.generateRefreshToken(ACCOUNT_ID)).thenReturn("refresh-token");
         OffsetDateTime newExpiry = OffsetDateTime.now(FIXED_CLOCK).plusDays(14);
         when(jwtTokenProvider.getRefreshTokenExpiryDate()).thenReturn(newExpiry);
+        when(accountStatusPort.isActive(ACCOUNT_ID)).thenReturn(true);
 
         LoginResponse response = authService.login(request);
 
@@ -260,6 +265,7 @@ class AuthServiceImplCharacterizationTest {
         when(jwtTokenProvider.generateRefreshToken(ACCOUNT_ID)).thenReturn("new-refresh-token");
         OffsetDateTime newExpiry = OffsetDateTime.now(FIXED_CLOCK).plusDays(14);
         when(jwtTokenProvider.getRefreshTokenExpiryDate()).thenReturn(newExpiry);
+        when(accountStatusPort.isActive(ACCOUNT_ID)).thenReturn(true);
 
         TokenRefreshResponse response = authService.refreshToken(request);
 
@@ -277,8 +283,8 @@ class AuthServiceImplCharacterizationTest {
         ArgumentCaptor<RefreshSession> sessionCaptor = ArgumentCaptor.forClass(RefreshSession.class);
         inOrder.verify(tokenSessionPort).rotate(sessionCaptor.capture(), eq("new-refresh-token"), eq(newExpiry));
         assertThat(sessionCaptor.getValue()).isSameAs(session);
-        // rotate 입력 Session의 tokenValue는 기존 토큰이어야 한다
-        assertThat(sessionCaptor.getValue().tokenValue()).isEqualTo(refreshToken);
+        // rotate 입력 Session은 기존 토큰의 해시를 가져야 한다 (원문은 세션에 없다, RPL-452)
+        assertThat(sessionCaptor.getValue().tokenHash()).isEqualTo(RefreshTokenHasher.sha256Hex(refreshToken));
 
         verify(tokenSessionPort, never()).delete(any());
     }
