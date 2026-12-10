@@ -83,7 +83,8 @@ class OAuthExistingAccountAuthenticationIntegrationTest {
             AuthTokenBundle tokens = authenticated.tokens();
             assertThat(authenticated.accountId()).isEqualTo(user.getAccountId());
             assertThat(tokens.accessToken()).isNotBlank();
-            assertThat(refreshTokenRepository.findByTokenHash(RefreshTokenHasher.sha256Hex(tokens.refreshToken())))
+            // 잠금 조회(findByTokenHash)는 트랜잭션이 필요하므로, 테스트 검증은 잠금 없는 조회를 쓴다.
+            assertThat(refreshTokenRepository.findFirstByTokenHash(RefreshTokenHasher.sha256Hex(tokens.refreshToken())))
                     .hasValueSatisfying(session -> assertThat(session.getAccountId()).isEqualTo(user.getAccountId()));
         });
     }

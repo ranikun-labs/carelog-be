@@ -17,6 +17,9 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<RefreshToken> findByTokenHash(String tokenHash);
 
+    /** 잠그지 않는 조회. 트랜잭션 밖의 검증 코드(테스트 등)에서만 쓴다. 회전 경로는 위 잠금 조회를 쓴다. */
+    Optional<RefreshToken> findFirstByTokenHash(String tokenHash);
+
     List<RefreshToken> findByFamilyId(UUID familyId);
 
     void deleteByAccountId(UUID accountId);
