@@ -32,11 +32,27 @@
 - 파라미터: `/ranikun/dev/carelog/db-applied-sha` (타입 `String`, 값은 40자리 커밋 SHA).
 - 읽기·쓰기는 모두 `migrate-run`의 deployer 역할이 한다. publisher 역할에는 SSM 권한을 주지 않는다.
 - 쓰기는 `validate`가 성공한 뒤에만 일어난다. 실패 경로에서는 쓰지 않는다.
-- 쓰기 직전에 SSM을 다시 읽는다. 저장된 SHA가 이 커밋과 같거나 이 커밋보다 새것(이 커밋의 자손)이면 쓰지 않는다. 이전 실패 run을 재실행해도 SSM이 과거 SHA로 되돌아가지 않는다. 재읽기가 실패하면 step이 실패한다(fail-closed).
+- 쓰기 직전에 SSM을 다시 읽는다. 재읽기가 실패하면 step이 실패한다(fail-closed).
+- 쓰기 판정 규칙 (`current` = 재읽은 SSM 값, 이 커밋 = `GITHUB_SHA`):
+
+| `current` 상태 | 판정 | 동작 |
+|---|---|---|
+| 이 커밋과 같음 | 이미 기록됨 | 쓰지 않고 exit 0 |
+| placeholder `PLACEHOLDER-SEED-REQUIRED` | 시드 전 | 이 커밋으로 기록 |
+| 40자리 hex가 아닌 값 | 판정 불가 | 쓰지 않고 exit 1 |
+| 40자리 hex지만 이력에 없음 | 알 수 없는 SHA | 쓰지 않고 exit 1 |
+| `merge-base` 종료 코드가 0·1이 아님 | 판정 오류 | 쓰지 않고 exit 1 |
+| 이 커밋의 조상 (이 커밋이 더 최신) | 과거 값 | 이 커밋으로 기록 |
+| 이 커밋의 자손 (SSM이 더 최신) | 롤백 방지 | 쓰지 않고 exit 0 |
+| 이 커밋과 분기 (조상도 자손도 아님) | 갈라진 이력 | 쓰지 않고 exit 1 |
+
+- 알 수 없는 SHA나 분기된 SHA는 덮어쓰지 않는다. 사람이 값을 확인한 뒤 Owner가 SSM을 직접 고친다.
+- 마이그레이션 판단 step(`pending`)도 같은 원칙을 따른다. 적용 SHA가 이력에 없거나 `merge-base`가 오류를 내면 `pending=true`로 넘기지 않고 exit 1로 중단한다. 적용 SHA가 이 커밋의 조상이 아니면(`merge-base` 종료 코드 1) 기존대로 `pending=true`이며, 최종 게이트는 `validate`다.
 
 ### 전환 구간 (이중 소스, W5 전까지)
 
 - 마이그레이션 게이트: SSM 값을 읽는다. 변수 `DB_APPLIED_SHA_CARELOG`는 보지 않는다.
+- **W5 전까지 릴리즈 배포 게이트는 저장소 변수 `DB_APPLIED_SHA_CARELOG`를 계속 사용한다.** SSM 값을 배포 게이트에 쓰는 전환은 W5에서만 한다.
 - 배포 입력(`release`의 `db_applied_sha`): 아직 변수 `DB_APPLIED_SHA_CARELOG`를 넘긴다. `platform-infra` 재사용 워크플로가 이 값을 쓰므로 현재 배포 동작을 보존하기 위함이다.
 - 두 값은 `migrate-run`이 성공할 때마다 SSM만 갱신되어 어긋날 수 있다. 변수는 자동으로 갱신되지 않는다.
 - 어긋난 상태에서 `platform-infra`가 배포를 건너뛰거나 다른 판단을 할 수 있다. 전환 구간에는 배포 로그와 두 값을 함께 확인한다.
@@ -59,7 +75,8 @@
 ## 주의: SSM 값이 틀렸거나 없을 때
 
 - SSM 읽기 실패, 파라미터 없음, placeholder이면 `migrate-run`이 중단되고 `release`는 실행되지 않는다. 스냅샷·마이그레이션도 돌지 않는다.
-- SSM 값이 유효한 SHA이지만 현재 커밋의 조상이 아니면 `pending=true`가 되어 마이그레이션을 다시 실행한다. 이때도 `validate`가 최종 게이트다.
+- SSM 값이 유효한 SHA이지만 이력에 없으면 `migrate-run`이 exit 1로 중단한다(추측해서 마이그레이션을 돌리지 않는다). 이 경우 값을 확인하고 Owner가 고친다.
+- SSM 값이 이력에 있지만 현재 커밋의 조상이 아니면 `pending=true`가 되어 마이그레이션을 다시 실행한다. 이때도 `validate`가 최종 게이트다.
 - `validate` 성공 후 SSM 쓰기가 실패하면 `migrate-run`이 실패로 끝나 배포가 막힌다. DB는 이미 적용된 상태이므로 다음 run은 중복 스냅샷과 no-op migrate를 거쳐 값을 다시 기록한다.
 
 ## 기타
