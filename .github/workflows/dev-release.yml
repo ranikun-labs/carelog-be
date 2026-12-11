@@ -262,7 +262,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: ranikun-labs/platform-infra/.github/workflows/dev-ecs-release.yml@a38807ae3e2f7e634c40b9b71b643d2068406293
+    uses: ranikun-labs/platform-infra/.github/workflows/dev-ecs-release.yml@bc75d8e8f89ae921269566b9f7db3de0e6bea9c3
     with:
       service: carelog
       dockerfile: carelog-be/Dockerfile
@@ -272,12 +272,8 @@ jobs:
       test_sha: ${{ github.sha }}
       # Stale-commit check: this run deploys only if dev is still at the tested SHA.
       deploy_ref: dev
-      # TODO(RPL-387 W5): after the platform-infra PR (deployer SSM get/put + reusable input db_applied_sha_ssm_parameter) merges,
-      #   repin the uses: SHA above and switch to `db_applied_sha_ssm_parameter: /ranikun/dev/carelog/db-applied-sha`,
-      #   then delete the db_applied_sha line below and the DB_APPLIED_SHA_CARELOG variable.
-      # Dual-source transition window (until W5): migrate gating reads SSM (migrate-run). This input still reads the
-      #   repository variable so the current deploy behavior is unchanged. The two sources can diverge; see .github/DEV_RELEASE.md.
-      # Empty or unreachable value skips the deploy (publish still runs); it does not fail the run.
-      db_applied_sha: ${{ vars.DB_APPLIED_SHA_CARELOG }}
+      # DEV DB 반영 기록(applied SHA)의 단일 정본은 SSM 파라미터다 (RPL-387).
+      # 빈 값·placeholder·읽기 실패는 배포를 fail-closed로 막는다. 저장소 변수 DB_APPLIED_SHA_CARELOG는 더 이상 읽지 않는다.
+      db_applied_sha_ssm_parameter: /ranikun/dev/carelog/db-applied-sha
       # Repo-root paths of Carelog Flyway migrations (Dockerfile context is the repo root).
       migration_path_regex: '^carelog-be/src/main/resources/db/migration/'
