@@ -22,54 +22,7 @@ permissions:
   packages: read
 
 jobs:
-  # App 개인키(secret)는 이 job에서만 사용한다. 이 job은 PR head 코드를 checkout하거나 실행하지 않는다.
-  # 토큰은 step 내부에서만 쓰고 job output이나 artifact로 내보내지 않는다. artifact에는 FE 소스만 담긴다.
-  fetch-carelog-fe-source:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Mint read-only token for carelog-fe
-        id: fe-token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
-        with:
-          app-id: ${{ vars.CARELOG_FE_READER_APP_ID }}
-          private-key: ${{ secrets.CARELOG_FE_READER_APP_PRIVATE_KEY }}
-          owner: ranikun-labs
-          repositories: carelog-fe
-          permission-contents: read
-
-      - name: Checkout pinned Carelog FE #73 source
-        uses: actions/checkout@v4
-        with:
-          repository: ranikun-labs/carelog-fe
-          ref: 8bd0f1d4ddc821646eb7628f921079df0d4fdd72
-          path: carelog-fe
-          token: ${{ steps.fe-token.outputs.token }}
-          persist-credentials: false
-
-      - name: Verify FE SHA and that no credential was persisted
-        env:
-          EXPECTED_FRONTEND_SHA: 8bd0f1d4ddc821646eb7628f921079df0d4fdd72
-        run: |
-          test "$(git -C carelog-fe rev-parse HEAD)" = "$EXPECTED_FRONTEND_SHA"
-          # 다음 job으로 넘기는 .git에 토큰이 남으면 PR 코드가 읽을 수 있으므로 실패 처리한다.
-          if grep -qiE 'extraheader|x-access-token' carelog-fe/.git/config; then
-            echo "::error::credential persisted in carelog-fe/.git/config"
-            exit 1
-          fi
-
-      - name: Upload FE source for the PR test job
-        uses: actions/upload-artifact@v4
-        with:
-          name: carelog-fe-source-${{ github.run_id }}-${{ github.run_attempt }}
-          path: carelog-fe
-          include-hidden-files: true
-          retention-days: 1
-          if-no-files-found: error
-
-  # PR head 코드를 실행하는 job. App 토큰과 개인키는 이 job에 없다.
   customer-api-testcontainers:
-    needs: fetch-carelog-fe-source
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -79,11 +32,34 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
-      - name: Download pinned Carelog FE source
-        uses: actions/download-artifact@v4
+      # fork PR에는 secret이 전달되지 않으므로 App 개인키 단계를 건너뛴다.
+      - name: Mint read-only token for carelog-fe
+        id: fe-token
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
-          name: carelog-fe-source-${{ github.run_id }}-${{ github.run_attempt }}
+          app-id: ${{ vars.CARELOG_FE_READER_APP_ID }}
+          private-key: ${{ secrets.CARELOG_FE_READER_APP_PRIVATE_KEY }}
+          owner: ranikun-labs
+          repositories: carelog-fe
+          permission-contents: read
+
+      - name: Checkout pinned Carelog FE #73 source
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/checkout@v4
+        with:
+          repository: ranikun-labs/carelog-fe
+          ref: 8bd0f1d4ddc821646eb7628f921079df0d4fdd72
           path: carelog-fe
+          token: ${{ steps.fe-token.outputs.token }}
+          persist-credentials: false
+
+      # 토큰 단계를 건너뛴 fork PR은 여기서 명확히 실패한다. 뒤의 FE 의존 단계는 실행되지 않는다.
+      - name: Reject fork PR (carelog-fe source unavailable)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "::error::fork PR은 지원하지 않음: carelog-fe 소스용 App 토큰이 fork PR에는 전달되지 않는다."
+          exit 1
 
       - name: Verify backend and frontend source SHAs
         env:
