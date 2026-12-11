@@ -20,7 +20,7 @@
 | 변수 | 용도 |
 |---|---|
 |---|---|
-| `DB_APPLIED_SHA_CARELOG` | **전환 중에만 남아 있음.** 현재는 `release` 입력(`db_applied_sha`)으로만 넘어간다. 마이그레이션 게이트는 더 이상 이 변수를 읽지 않는다(아래 참고) |
+| `DB_APPLIED_SHA_CARELOG` | **제거 대기(폐기 예정).** 워크플로와 마이그레이션 게이트 어디서도 읽지 않는다. DEV 검증 run 이후 Owner가 GitHub 설정에서 삭제한다(아래 참고) |
 | `DEV_DB_CLUSTER_ID` | 스냅샷을 뜰 Aurora 클러스터 ID |
 | `DEV_MIGRATE_SUBNET_IDS` | 마이그레이션 ECS 태스크를 띄울 서브넷 |
 | `DEV_MIGRATE_SECURITY_GROUP_ID` | 마이그레이션 ECS 태스크의 보안 그룹 |
@@ -49,26 +49,25 @@
 - 알 수 없는 SHA나 분기된 SHA는 덮어쓰지 않는다. 사람이 값을 확인한 뒤 Owner가 SSM을 직접 고친다.
 - 마이그레이션 판단 step(`pending`)도 같은 원칙을 따른다. 적용 SHA가 이력에 없거나 `merge-base`가 오류를 내면 `pending=true`로 넘기지 않고 exit 1로 중단한다. 적용 SHA가 이 커밋의 조상이 아니면(`merge-base` 종료 코드 1) 기존대로 `pending=true`이며, 최종 게이트는 `validate`다.
 
-### 전환 구간 (이중 소스, W5 전까지)
+### DB 반영 기록: SSM 단일 정본
 
-- 마이그레이션 게이트: SSM 값을 읽는다. 변수 `DB_APPLIED_SHA_CARELOG`는 보지 않는다.
-- **W5 전까지 릴리즈 배포 게이트는 저장소 변수 `DB_APPLIED_SHA_CARELOG`를 계속 사용한다.** SSM 값을 배포 게이트에 쓰는 전환은 W5에서만 한다.
-- 배포 입력(`release`의 `db_applied_sha`): 아직 변수 `DB_APPLIED_SHA_CARELOG`를 넘긴다. `platform-infra` 재사용 워크플로가 이 값을 쓰므로 현재 배포 동작을 보존하기 위함이다.
-- 두 값은 `migrate-run`이 성공할 때마다 SSM만 갱신되어 어긋날 수 있다. 변수는 자동으로 갱신되지 않는다.
-- 어긋난 상태에서 `platform-infra`가 배포를 건너뛰거나 다른 판단을 할 수 있다. 전환 구간에는 배포 로그와 두 값을 함께 확인한다.
-- W5(`platform-infra` PR 머지 후 재사용 워크플로 repin + `db_applied_sha_ssm_parameter` 입력 전환)가 끝나면 이 이중 소스가 사라진다.
+- 정본은 SSM 파라미터 `/ranikun/dev/carelog/db-applied-sha`다. 마이그레이션 게이트와 배포 입력 모두 이 값을 읽는다.
+- `dev-release.yml`은 `db_applied_sha_ssm_parameter: /ranikun/dev/carelog/db-applied-sha`로 넘긴다. `platform-infra` 재사용 워크플로(bc75d8e 고정)가 이 입력을 우선 사용하고, 설정되어 있으면 `db_applied_sha` 입력은 무시된다.
+- SSM 읽기 실패, placeholder, 빈 값, all-zero, 40자리 hex가 아닌 값은 배포를 **중단(fail-closed)**한다. 건너뛰기(skip)가 아니다. 값을 고친 뒤 다시 실행한다.
+- 저장소 변수 `DB_APPLIED_SHA_CARELOG`는 어떤 워크플로도 읽지 않는다. 남아 있어도 배포 판단에 영향이 없다.
+- 변수 삭제는 **검증된 DEV run이 확인된 뒤에만** 하고, Owner가 GitHub 저장소 설정에서 직접 한다. 이 PR은 변수를 삭제하지 않는다.
 
 ### 선행 조건과 Owner 승인 작업 (순서 고정)
 
 - [ ] 머지 순서 확인: `platform-infra` IAM PR 머지·적용 → Owner 시드 → 이 PR 머지
 
 1. `platform-infra` PR을 머지·적용해 deployer 역할에 `ssm:GetParameter`, `ssm:PutParameter`를 준다. 이 순서가 깨지면 `migrate-run`이 매 push마다 실패하고 DEV 배포가 막힌다(fail-closed).
-2. SSM 파라미터를 만들고 시드한다. **Owner 승인이 필요한 수동 작업이다.** 시드 값은 Owner가 확인한 현재 적용 SHA(변수 `DB_APPLIED_SHA_CARELOG`의 값)와 같아야 한다. placeholder를 그대로 두면 파이프라인이 중단된다.
+2. SSM 파라미터를 만들고 시드한다. **Owner 승인이 필요한 수동 작업이다.** 시드 값은 Owner가 확인한 현재 적용 SHA와 같아야 한다. placeholder를 그대로 두면 파이프라인이 중단된다.
    - 시드 전 현재 값을 확인한다: `aws ssm get-parameter --name /ranikun/dev/carelog/db-applied-sha --query Parameter.Value --output text`
    - 시드: `aws ssm put-parameter --name /ranikun/dev/carelog/db-applied-sha --type String --overwrite --value <Owner가 확인한 40자리 SHA>`
 3. 이 변경을 머지한다.
-4. 머지 후 첫 `migrate-run` 성공(SSM 값이 새 커밋 SHA로 바뀌고 read-back 통과)을 확인한다.
-5. W5 완료 후, 검증된 run이 있으면 변수 `DB_APPLIED_SHA_CARELOG`를 삭제한다. 삭제 전 `db_applied_sha` 입력이 남아 있지 않은지 확인한다.
+4. 머지 후 첫 DEV 배포 run이 SSM 값으로 통과하는지 확인한다(`migrate-run` 성공, SSM 값이 새 커밋 SHA로 갱신되고 read-back 통과).
+5. 검증된 DEV run을 확인한 뒤에만, Owner가 GitHub 저장소 설정에서 변수 `DB_APPLIED_SHA_CARELOG`를 삭제한다. 삭제 전 `dev-release.yml`에 `db_applied_sha` 입력이 남아 있지 않은지 확인한다. 이 PR과 자동화는 변수를 삭제하지 않는다.
 
 스냅샷 정리(오래된 `carelog-pre-migrate-*` 삭제)는 이 워크플로 범위 밖이며 별도로 처리한다.
 
