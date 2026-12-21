@@ -3,7 +3,9 @@ package carelog.carelog.journal.domain;
 import carelog.carelog.common.web.exception.CustomException;
 import carelog.carelog.common.web.exception.ExceptionStatus;
 import carelog.carelog.relation.domain.Relation;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -19,6 +21,11 @@ public interface RelationJournalRepository extends JpaRepository<RelationJournal
 
     // 경로의 relation에 실제 소속된 일지만 조회한다(RPL-570: 남의 relation 소속 일지 접근 차단)
     Optional<RelationJournal> findByPublicIdAndRelationAndStatus(UUID publicId, Relation relation, JournalStatus status);
+
+    // 개정 직렬화용: 수정 대상 행을 SELECT ... FOR UPDATE로 잠가 같은 일지의 동시 수정을 한 줄로 세운다(RPL-571)
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select j from RelationJournal j where j.publicId = :publicId and j.relation = :relation")
+    Optional<RelationJournal> findByPublicIdAndRelationForUpdate(@Param("publicId") UUID publicId, @Param("relation") Relation relation);
 
     // 이력 조회 - previousId 체인 추적용
     Optional<RelationJournal> findById(Long id);

@@ -27,7 +27,10 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Object>> handleCustomException(CustomException e) {
         log.warn("CustomException occurred: {}", e.getMessage());
         ExceptionStatus status = e.getExceptionStatus();
-        ApiResponse<Object> response = ApiResponse.of(status.getHttpStatus(), status.getMessage());
+        // 기계가 읽을 수 있는 코드가 필요한 오류만 data.code를 싣는다(기존 응답 형식 유지)
+        ApiResponse<Object> response = status == ExceptionStatus.JOURNAL_REVISION_CONFLICT
+                ? ApiResponse.of(status.getHttpStatus(), status.getMessage(), Map.of("code", status.name()))
+                : ApiResponse.of(status.getHttpStatus(), status.getMessage());
         return new ResponseEntity<>(response, status.getHttpStatus());
     }
 

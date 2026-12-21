@@ -62,8 +62,12 @@ public class JournalServiceImpl implements JournalService {
     public JournalResponse updateJournal(UUID relationPublicId, UUID journalPublicId, JournalCreateRequest request, UserPrincipal userDetails) {
         Relation relation = findRelationAndCheckOwnership(relationPublicId, userDetails);
 
-        RelationJournal existing = journalRepository.findByPublicIdAndRelationAndStatus(journalPublicId, relation, JournalStatus.ACTIVE)
+        // 행 잠금 후 상태를 확인해, 먼저 끝난 다른 수정이 있으면 ACTIVE가 둘이 되지 않고 409로 거절한다
+        RelationJournal existing = journalRepository.findByPublicIdAndRelationForUpdate(journalPublicId, relation)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.JOURNAL_NOT_FOUND));
+        if (existing.getStatus() != JournalStatus.ACTIVE) {
+            throw new CustomException(ExceptionStatus.JOURNAL_REVISION_CONFLICT);
+        }
 
         JournalTemplate template = null;
         if (request.templatePublicId() != null) {
