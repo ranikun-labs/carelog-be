@@ -35,6 +35,7 @@ public enum ExceptionStatus {
         OAUTH_ACCOUNT_NOT_LINKED(HttpStatus.CONFLICT, "연결된 Carelog 계정이 없습니다."),
         OAUTH_IDENTITY_CONFLICT(HttpStatus.CONFLICT, "OAuth 계정 연결 상태가 유효하지 않습니다."),
         INVALID_CUSTOMER_EVENT_TRANSITION(HttpStatus.CONFLICT, "허용되지 않는 고객 이벤트 상태 전이입니다."),
+        JOURNAL_REVISION_CONFLICT(HttpStatus.CONFLICT, "이미 다른 수정이 반영된 일지입니다. 최신 내용을 다시 조회해 주세요."),
         IDEMPOTENCY_KEY_REUSED(HttpStatus.CONFLICT, "이미 다른 요청에 사용된 Idempotency-Key입니다."),
 
         // 403 FORBIDDEN
