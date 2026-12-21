@@ -20,6 +20,9 @@ public abstract class JournalTemplateRepositoryContractTest {
 
     protected abstract JournalTemplateRepository repository();
 
+    /** 1차 캐시를 비워 다음 조회가 저장소에서 다시 읽히도록 한다(JPA 구현은 flush+clear, 비-JPA 구현은 no-op). */
+    protected abstract void flushAndClear();
+
     protected static JournalTemplate newTemplate(String name, UUID organizationId) {
         JournalTemplate template = JournalTemplate.create(name, List.of(Map.of("key", "value")));
         template.assignOrganization(organizationId);
@@ -30,6 +33,7 @@ public abstract class JournalTemplateRepositoryContractTest {
     void 저장한_템플릿은_publicId로_다시_조회된다() {
         UUID organizationId = UUID.randomUUID();
         JournalTemplate saved = repository().save(newTemplate("초진 기록", organizationId));
+        flushAndClear();
 
         assertThat(repository().findByPublicId(saved.getPublicId()))
                 .isPresent()
@@ -37,6 +41,8 @@ public abstract class JournalTemplateRepositoryContractTest {
                 .satisfies(found -> {
                     assertThat(found.getName()).isEqualTo("초진 기록");
                     assertThat(found.getStatus()).isEqualTo(JournalTemplateStatus.ACTIVE);
+                    assertThat(found.getFields()).isEqualTo(List.of(Map.of("key", "value")));
+                    assertThat(found.getOrganizationId()).isEqualTo(organizationId);
                 });
     }
 
@@ -52,6 +58,7 @@ public abstract class JournalTemplateRepositoryContractTest {
         JournalTemplate inactive = newTemplate("비활성", organizationId);
         inactive.deactivate();
         repository().save(inactive);
+        flushAndClear();
 
         List<JournalTemplate> active = repository().findAllByStatus(JournalTemplateStatus.ACTIVE);
         List<JournalTemplate> inactives = repository().findAllByStatus(JournalTemplateStatus.INACTIVE);
