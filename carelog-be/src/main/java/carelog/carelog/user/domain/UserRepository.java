@@ -45,4 +45,10 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     Optional<User> findByOrganizationIdAndRoleAndPublicId(
             UUID organizationId, UserRole role, UUID publicId);
+
+    // 관계 생성 직렬화용: 이미 존재하는 고객 행을 잠가 같은 쌍의 동시 생성이 한 건씩 진행되게 한다(RPL-572).
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.organizationId = :organizationId and u.role = :role and u.publicId = :publicId")
+    Optional<User> findByOrganizationIdAndRoleAndPublicIdForUpdate(
+            @Param("organizationId") UUID organizationId, @Param("role") UserRole role, @Param("publicId") UUID publicId);
 }

@@ -46,7 +46,8 @@ public class RelationServiceImpl implements RelationService {
     @Transactional
     public RelationResponse createRelation(UUID customerPublicId, UserPrincipal userDetails) {
         User manager = resolveManager(userDetails);
-        User customer = userRepository.findByOrganizationIdAndRoleAndPublicId(
+        // 빈 결과에 대한 FOR UPDATE는 잠금이 안 되므로, 이미 있는 고객 행을 먼저 잠가 같은 쌍의 생성을 직렬화한다(RPL-572).
+        User customer = userRepository.findByOrganizationIdAndRoleAndPublicIdForUpdate(
                         userDetails.getOrganizationId(), UserRole.CUSTOMER, customerPublicId)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
 
