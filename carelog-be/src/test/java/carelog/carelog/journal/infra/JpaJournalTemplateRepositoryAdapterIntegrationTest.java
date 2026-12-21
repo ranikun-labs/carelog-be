@@ -39,6 +39,12 @@ class JpaJournalTemplateRepositoryAdapterIntegrationTest extends JournalTemplate
         return repository;
     }
 
+    @Override
+    protected void flushAndClear() {
+        entityManager.flush();
+        entityManager.clear();
+    }
+
     @Test
     void 조직_필터가_켜지면_다른_조직의_템플릿은_어댑터_조회에서_보이지_않는다() {
         UUID orgA = UUID.randomUUID();

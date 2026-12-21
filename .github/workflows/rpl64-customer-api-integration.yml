@@ -123,6 +123,7 @@ jobs:
             --tests 'carelog.carelog.auth.app.AuthServiceImplCharacterizationTest' \
             --tests 'carelog.carelog.auth.app.adapter.LegacyTokenSessionAdapterTest' \
             --tests 'carelog.carelog.migration.RefreshTokenExpandMigrationTest' \
+            --tests 'carelog.carelog.journal.*' \
             --no-daemon --stacktrace --console=plain
 
       - name: Verify RPL-465 permission tests executed and passed
@@ -146,6 +147,10 @@ jobs:
               "carelog.carelog.auth.app.AuthServiceImplCharacterizationTest",
               "carelog.carelog.auth.integration.OAuthExistingAccountAuthenticationIntegrationTest",
               "carelog.carelog.migration.RefreshTokenExpandMigrationTest",
+              # RPL-566: 진료 기록 템플릿 저장소 포트 계약·어댑터 통합·경계 규칙의 실행 증거(0건·skipped는 실패)
+              "carelog.carelog.journal.infra.JpaJournalTemplateRepositoryAdapterIntegrationTest",
+              "carelog.carelog.journal.infra.JpaJournalTemplateRepositoryAdapterTest",
+              "carelog.carelog.journal.JournalBoundaryArchitectureTest",
           ]
           failed = False
           for fqn in required:
