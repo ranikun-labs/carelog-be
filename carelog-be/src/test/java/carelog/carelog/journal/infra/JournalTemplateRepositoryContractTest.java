@@ -4,6 +4,7 @@ import carelog.carelog.journal.domain.JournalTemplate;
 import carelog.carelog.journal.domain.JournalTemplateRepository;
 import carelog.carelog.journal.domain.JournalTemplateStatus;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
@@ -16,6 +17,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 구현체(현재 JPA 어댑터, 추후 DynamoDB 어댑터)는 이 추상 클래스를 상속하고 {@link #repository()}만 제공한다.
  * 모든 구현은 같은 테스트를 통과해야 저장소 교체가 동작 변경 없이 가능하다.
  */
+// 상속된 @Test 메서드는 서브클래스의 클래스 레벨 @Transactional이 적용되지 않으므로 여기에도 선언한다.
+@Transactional
 public abstract class JournalTemplateRepositoryContractTest {
 
     protected abstract JournalTemplateRepository repository();
