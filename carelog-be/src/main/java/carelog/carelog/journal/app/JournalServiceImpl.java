@@ -60,9 +60,9 @@ public class JournalServiceImpl implements JournalService {
     @Override
     @Transactional
     public JournalResponse updateJournal(UUID relationPublicId, UUID journalPublicId, JournalCreateRequest request, UserPrincipal userDetails) {
-        findRelationAndCheckOwnership(relationPublicId, userDetails);
+        Relation relation = findRelationAndCheckOwnership(relationPublicId, userDetails);
 
-        RelationJournal existing = journalRepository.findByPublicIdAndStatus(journalPublicId, JournalStatus.ACTIVE)
+        RelationJournal existing = journalRepository.findByPublicIdAndRelationAndStatus(journalPublicId, relation, JournalStatus.ACTIVE)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.JOURNAL_NOT_FOUND));
 
         JournalTemplate template = null;
@@ -99,9 +99,9 @@ public class JournalServiceImpl implements JournalService {
 
     @Override
     public JournalResponse findJournal(UUID relationPublicId, UUID journalPublicId, UserPrincipal userDetails) {
-        findRelationAndCheckOwnership(relationPublicId, userDetails);
+        Relation relation = findRelationAndCheckOwnership(relationPublicId, userDetails);
 
-        RelationJournal journal = journalRepository.findByPublicIdAndStatus(journalPublicId, JournalStatus.ACTIVE)
+        RelationJournal journal = journalRepository.findByPublicIdAndRelationAndStatus(journalPublicId, relation, JournalStatus.ACTIVE)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.JOURNAL_NOT_FOUND));
 
         JournalResponse response = JournalResponse.from(journal);
@@ -110,9 +110,9 @@ public class JournalServiceImpl implements JournalService {
 
     @Override
     public List<JournalResponse> findJournalHistory(UUID relationPublicId, UUID journalPublicId, UserPrincipal userDetails) {
-        findRelationAndCheckOwnership(relationPublicId, userDetails);
+        Relation relation = findRelationAndCheckOwnership(relationPublicId, userDetails);
 
-        RelationJournal latest = journalRepository.findByPublicIdAndStatus(journalPublicId, JournalStatus.ACTIVE)
+        RelationJournal latest = journalRepository.findByPublicIdAndRelationAndStatus(journalPublicId, relation, JournalStatus.ACTIVE)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.JOURNAL_NOT_FOUND));
 
         // previousId 체인 추적 — MVP 단계, 병목 측정 후 Recursive CTE로 전환
