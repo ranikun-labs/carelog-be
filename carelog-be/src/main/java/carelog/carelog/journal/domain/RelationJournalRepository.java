@@ -17,6 +17,9 @@ public interface RelationJournalRepository extends JpaRepository<RelationJournal
 
     Optional<RelationJournal> findByPublicIdAndStatus(UUID publicId, JournalStatus status);
 
+    // 경로의 relation에 실제 소속된 일지만 조회한다(RPL-570: 남의 relation 소속 일지 접근 차단)
+    Optional<RelationJournal> findByPublicIdAndRelationAndStatus(UUID publicId, Relation relation, JournalStatus status);
+
     // 이력 조회 - previousId 체인 추적용
     Optional<RelationJournal> findById(Long id);
 
