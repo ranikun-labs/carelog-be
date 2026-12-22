@@ -37,7 +37,7 @@
 | --- | --- |
 | **인증/권한** | Spring Security, JWT (JWT Filter ↔ SecurityContextHolder 분리 구조 적용) |
 | **ORM/DB** | Spring Data JPA, PostgreSQL, QueryDSL |
-| **암호화** | Jasypt 또는 AES (필드 레벨 암호화) |
+| **암호화** | 필드 단위 저장 암호화 (목표 계약이며 구현은 RPL-424에서 진행) |
 | **이벤트 처리** | Spring Events + `@Async` |
 | **알림** | FCM, Twilio, Email 등 |
 | **AI 연동** | LangChain, FAISS (또는 PGVector), LangGraph |
@@ -109,7 +109,7 @@ Carelog 프로젝트는 V1에서 개발 속도를 우선하고, V2 이후 단계
 *   **Entity**: JPA 겸용 도메인
     *   `@Data` 금지 → `@Getter` + 필요한 곳만 `@Setter`
     *   정적 팩토리/메서드로 불변식 체크 (예: `Reservation.create(...)`)
-    *   시간은 `@CreatedDate`/`@LastModifiedDate`, 민감정보는 `AttributeConverter`로 암/복호화
+    *   시간은 `@CreatedDate`/`@LastModifiedDate`, 민감정보 저장 암호화는 목표 계약이며 구현은 RPL-424에서 진행
 *   **DTO**: “웹 경계”에만
     *   요청/응답 DTO 따로 (엔티티 노출 금지)
     *   변환은 컨트롤러 or `UserResponse.from(entity)` 같은 정적 메서드로 간단 처리 (별도 매퍼 불필요)
@@ -184,7 +184,7 @@ V2에서 Spring Cloud Gateway를 도입할 경우, 이는 시스템의 외부 �
 - **기능 설명:** 사용자는 서비스에 가입하고 로그인할 수 있으며, 치료사 또는 고객의 기본 역할을 부여받습니다.
 - **주요 요구사항:**
     - BCrypt 해싱을 사용한 안전한 비밀번호 저장.
-    - Jasypt 등을 활용하여 `phone_encrypted`, `address_encrypted` 등 민감 정보 필드 암호화.
+    - 민감 정보 필드 저장 암호화 (목표 계약이며 구현은 RPL-424에서 진행).
     - JWT 기반의 인증 토큰(Access/Refresh) 발급 및 검증을 통한 세션 관리.
     - 가입 시 'MANAGER', 'CUSTOMER' 등 기본적인 역할 지정.
     - 개인정보 처리 등 필수적인 사용자 동의 여부 기록.

@@ -17,7 +17,7 @@ role varchar(20) [not null] // 'MANAGER', 'CUSTOMER'
 // MANAGER 필수, CUSTOMER는 NULL
 manager_type varchar(30) // 'PHYSICAL_THERAPIST', 'REAL_ESTATE_AGENT' 등
 
-// v1.1 암호화 적용 예정 (JPA Converter)
+// 저장 암호화: 목표 계약이며 구현은 RPL-424에서 진행
 phone_encrypted text
 address_encrypted text
 
