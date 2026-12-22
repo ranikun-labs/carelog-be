@@ -15,17 +15,14 @@ import org.springframework.stereotype.Repository;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.CancellationReason;
-import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.Put;
-import software.amazon.awssdk.services.dynamodb.model.PutItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest;
 import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
 import software.amazon.awssdk.services.dynamodb.model.Select;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItem;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest;
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
-import software.amazon.awssdk.services.dynamodb.model.TransactionConflictException;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
@@ -44,6 +41,9 @@ import java.util.function.Supplier;
  * <ul>
  *   <li>생성: 멱등 기록과 일정을 {@code TransactWriteItems} 한 번으로 함께 저장한다. 둘 다 남거나 둘 다 남지 않는다.</li>
  *   <li>변경: 버전 조건부 쓰기다. 그 사이 다른 변경이 있었으면 최신 상태를 다시 읽어 변경을 다시 적용한다.</li>
+ *   <li>응답 유실: 쓰기마다 요청 토큰을 붙인다. SDK 재시도는 같은 토큰을 보내므로 이미 저장된 쓰기를 성공으로 돌려받는다
+ *       (토큰 유효 시간 10분). 우리 코드의 재시도는 새 토큰을 쓴다. SDK 재시도까지 실패하면 결과를 알 수 없으므로
+ *       성공·중복·충돌로 바꾸지 않고 SDK 오류를 그대로 던진다.</li>
  *   <li>조회: 조직 파티션 안에서만 강한 일관성으로 읽는다. Scan은 쓰지 않는다.</li>
  * </ul>
  *
@@ -84,7 +84,7 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
     public Optional<CustomerEvent> create(
             IdempotencyScope scope, String requestFingerprint, Supplier<CustomerEvent> newEvent) {
         CustomerEvent event = null;
-        TransactWriteItemsRequest request = null;
+        List<TransactWriteItem> writes = null;
         for (int attempt = 1; ; attempt++) {
             Optional<UUID> existing = findCreatedEventId(scope, requestFingerprint);
             if (existing.isPresent()) {
@@ -92,13 +92,13 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
             }
             if (event == null) {
                 event = newEvent.get();
-                request = createRequest(scope, requestFingerprint, event);
+                writes = createWrites(scope, requestFingerprint, event);
             }
             try {
-                dynamoDb.transactWriteItems(request);
+                write(writes);
                 return Optional.of(event);
             } catch (TransactionCanceledException e) {
-                switch (classify(e)) {
+                switch (classifyCreate(e)) {
                     case KEY_ALREADY_USED, CONFLICT -> {
                         // 처음으로 돌아가 승자의 기록을 읽는다. 기록이 있으면 재생 또는 거절로 끝난다.
                         if (attempt == MAX_ATTEMPTS) {
@@ -127,7 +127,7 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
                 CustomerEventDynamoMapper.required(record, CustomerEventDynamoMapper.RESOURCE_PUBLIC_ID)));
     }
 
-    private TransactWriteItemsRequest createRequest(
+    private List<TransactWriteItem> createWrites(
             IdempotencyScope scope, String requestFingerprint, CustomerEvent event) {
         if (!scope.organizationId().equals(event.getOrganizationId())) {
             throw new IllegalArgumentException("요청 조직과 다른 조직의 일정은 저장할 수 없다");
@@ -135,13 +135,19 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
         OffsetDateTime now = OffsetDateTime.now(clock);
         String auditor = currentAuditor();
         event.recordAudit(now, now, auditor, auditor);
-        // 순서는 classify가 보는 취소 원인 위치와 같아야 한다: 0 = 멱등 기록, 1 = 일정
-        return TransactWriteItemsRequest.builder()
-                .transactItems(
-                        putIfAbsent(CustomerEventDynamoMapper.idempotencyItem(
-                                scope, requestFingerprint, event.getPublicId(), now)),
-                        putIfAbsent(CustomerEventDynamoMapper.toItem(event, 1)))
-                .build();
+        // 순서는 classifyCreate가 보는 취소 원인 위치와 같아야 한다: 0 = 멱등 기록, 1 = 일정
+        return List.of(
+                putIfAbsent(CustomerEventDynamoMapper.idempotencyItem(
+                        scope, requestFingerprint, event.getPublicId(), now)),
+                putIfAbsent(CustomerEventDynamoMapper.toItem(event, 1)));
+    }
+
+    /** 부를 때마다 새 요청 토큰을 쓴다. 같은 토큰은 한 번의 호출 안에서 일어나는 SDK 재시도에만 쓰인다. */
+    private void write(List<TransactWriteItem> writes) {
+        dynamoDb.transactWriteItems(TransactWriteItemsRequest.builder()
+                .clientRequestToken(UUID.randomUUID().toString())
+                .transactItems(writes)
+                .build());
     }
 
     private TransactWriteItem putIfAbsent(Map<String, AttributeValue> item) {
@@ -157,8 +163,8 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
     private enum Cancellation { KEY_ALREADY_USED, EVENT_ALREADY_EXISTS, CONFLICT, OTHER }
 
     /** 용량 초과·검증 실패처럼 동시 요청과 무관한 원인은 재생으로 오해하지 않도록 OTHER로 남긴다. */
-    private static Cancellation classify(TransactionCanceledException e) {
-        List<String> codes = e.cancellationReasons().stream().map(CancellationReason::code).toList();
+    private static Cancellation classifyCreate(TransactionCanceledException e) {
+        List<String> codes = reasonCodes(e);
         if (codes.size() != 2) {
             return Cancellation.OTHER;
         }
@@ -169,6 +175,10 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
             return Cancellation.EVENT_ALREADY_EXISTS;
         }
         return codes.contains(TRANSACTION_CONFLICT) ? Cancellation.CONFLICT : Cancellation.OTHER;
+    }
+
+    private static List<String> reasonCodes(TransactionCanceledException e) {
+        return e.cancellationReasons().stream().map(CancellationReason::code).toList();
     }
 
     @Override
@@ -194,22 +204,33 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
             }
             event.recordAudit(event.getCreatedAt(), OffsetDateTime.now(clock), event.getCreatedBy(), currentAuditor());
             try {
-                dynamoDb.putItem(PutItemRequest.builder()
-                        .tableName(tableName)
-                        .item(CustomerEventDynamoMapper.toItem(event, version + 1))
-                        .conditionExpression("#version = :version")
-                        .expressionAttributeNames(Map.of("#version", CustomerEventDynamoMapper.VERSION))
-                        .expressionAttributeValues(Map.of(
-                                ":version", current.get(CustomerEventDynamoMapper.VERSION)))
-                        .build());
+                write(List.of(putIfVersion(
+                        CustomerEventDynamoMapper.toItem(event, version + 1),
+                        current.get(CustomerEventDynamoMapper.VERSION))));
                 return Optional.of(event);
-            } catch (ConditionalCheckFailedException | TransactionConflictException e) {
+            } catch (TransactionCanceledException e) {
+                List<String> codes = reasonCodes(e);
+                if (!codes.equals(List.of(CONDITION_FAILED)) && !codes.equals(List.of(TRANSACTION_CONFLICT))) {
+                    throw e;
+                }
                 if (attempt == MAX_ATTEMPTS) {
                     throw new ConcurrencyFailureException("일정 변경이 다른 요청과 계속 충돌해 중단했다", e);
                 }
                 backOff(attempt);
             }
         }
+    }
+
+    private TransactWriteItem putIfVersion(Map<String, AttributeValue> item, AttributeValue expectedVersion) {
+        return TransactWriteItem.builder()
+                .put(Put.builder()
+                        .tableName(tableName)
+                        .item(item)
+                        .conditionExpression("#version = :version")
+                        .expressionAttributeNames(Map.of("#version", CustomerEventDynamoMapper.VERSION))
+                        .expressionAttributeValues(Map.of(":version", expectedVersion))
+                        .build())
+                .build();
     }
 
     @Override
