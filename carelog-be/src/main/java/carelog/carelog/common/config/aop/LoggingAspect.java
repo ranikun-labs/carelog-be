@@ -1,6 +1,7 @@
 package carelog.carelog.common.config.aop;
 
 import carelog.carelog.common.logging.ExceptionTypeChain;
+import carelog.carelog.common.logging.RequestPathMasker;
 import jakarta.servlet.http.*;
 import lombok.extern.slf4j.*;
 import org.aspectj.lang.*;
@@ -24,7 +25,8 @@ public class LoggingAspect {
         HttpServletRequest request = getCurrentRequest();
 
         String method = request.getMethod();
-        String url = request.getRequestURI();
+        // 경로에 로그인 ID·이메일이 들어가는 API가 있어 가린 경로만 남긴다.
+        String url = RequestPathMasker.mask(request.getRequestURI());
         String className = getSimpleClassName(joinPoint);
         String methodName = joinPoint.getSignature().getName();
 

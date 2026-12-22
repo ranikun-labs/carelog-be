@@ -55,4 +55,27 @@ class ExceptionTypeChainTest {
             return next;
         }
     }
+
+    @Test
+    void 발생_위치는_가장_안쪽_원인의_애플리케이션_코드이고_프록시는_건너뛴다() {
+        RuntimeException cause = new IllegalStateException("값");
+        cause.setStackTrace(new StackTraceElement[]{
+                new StackTraceElement("org.postgresql.Driver", "execute", "Driver.java", 1),
+                new StackTraceElement("carelog.carelog.common.metrics.JdbcMetricsDataSource", "invoke", "J.java", 2),
+                new StackTraceElement("carelog.carelog.customer.app.CustomerServiceImpl", "create", "C.java", 42)});
+
+        assertThat(ExceptionTypeChain.location(new RuntimeException("감쌈", cause)))
+                .isEqualTo("CustomerServiceImpl.create:42");
+    }
+
+    @Test
+    void 발생_위치를_알_수_없거나_원인이_순환해도_끝난다() {
+        RuntimeException first = new RuntimeException("a");
+        RuntimeException second = new RuntimeException("b", first);
+        first.initCause(second);
+        first.setStackTrace(new StackTraceElement[0]);
+        second.setStackTrace(new StackTraceElement[0]);
+
+        assertThat(ExceptionTypeChain.location(first)).isEqualTo("unknown");
+    }
 }

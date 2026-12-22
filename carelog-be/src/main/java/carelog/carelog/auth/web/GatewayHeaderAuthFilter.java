@@ -66,8 +66,9 @@ public class GatewayHeaderAuthFilter extends OncePerRequestFilter {
                 parsedOrgId = UUID.fromString(organizationId);
                 parsedPublicId = UUID.fromString(publicId);
             } catch (IllegalArgumentException e) {
-                log.warn("Malformed UUID in gateway headers: userId={}, organizationId={}, publicId={}",
-                        userId, organizationId, publicId);
+                // 헤더 값은 검증되지 않은 문자열이라 남기지 않고, 형식이 틀린 헤더 이름만 남긴다.
+                log.warn("Malformed UUID in gateway headers: {}",
+                        malformedHeaders(userId, organizationId, publicId));
                 response.sendError(HttpServletResponse.SC_FORBIDDEN, "Malformed auth headers");
                 return;
             }
@@ -89,6 +90,23 @@ public class GatewayHeaderAuthFilter extends OncePerRequestFilter {
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    private static List<String> malformedHeaders(String userId, String organizationId, String publicId) {
+        List<String> malformed = new ArrayList<>();
+        if (!isUuid(userId)) malformed.add("X-User-Id");
+        if (!isUuid(organizationId)) malformed.add("X-Organization-Id");
+        if (!isUuid(publicId)) malformed.add("X-Public-Id");
+        return malformed;
+    }
+
+    private static boolean isUuid(String value) {
+        try {
+            UUID.fromString(value);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     private static boolean isCustomerRole(String role) {

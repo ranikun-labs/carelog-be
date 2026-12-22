@@ -1,6 +1,8 @@
 package carelog.carelog.common.logging;
 
+import java.util.ArrayDeque;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.Set;
 import java.util.StringJoiner;
@@ -16,6 +18,8 @@ public final class ExceptionTypeChain {
 
     /** 원인 체인을 따라가는 최대 단계 수. 이보다 깊은 원인은 기록하지 않는다. */
     public static final int MAX_CAUSE_DEPTH = 10;
+
+    private static final String APPLICATION_PACKAGE = "carelog.carelog.";
 
     private ExceptionTypeChain() {
     }
@@ -36,5 +40,30 @@ public final class ExceptionTypeChain {
             depth++;
         }
         return joiner.toString();
+    }
+
+    /**
+     * 예외가 시작된 애플리케이션 코드 위치({@code Class.method:line}). stack trace 대신 남겨 장애 지점을 찾게 한다.
+     * 가장 안쪽 원인부터 보며, 모든 호출을 감싸는 로깅·지표 프록시는 원인 위치가 아니므로 건너뛴다.
+     */
+    public static String location(Throwable ex) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        Deque<Throwable> innermostFirst = new ArrayDeque<>();
+        for (Throwable t = ex; t != null && seen.size() <= MAX_CAUSE_DEPTH && seen.add(t); t = t.getCause()) {
+            innermostFirst.push(t);
+        }
+        for (Throwable t : innermostFirst) {
+            for (StackTraceElement frame : t.getStackTrace()) {
+                String className = frame.getClassName();
+                if (className.startsWith(APPLICATION_PACKAGE)
+                        && !className.startsWith(APPLICATION_PACKAGE + "common.metrics.")
+                        && !className.startsWith(APPLICATION_PACKAGE + "common.config.aop.")
+                        && !className.contains("$$")) {
+                    return className.substring(className.lastIndexOf('.') + 1)
+                            + "." + frame.getMethodName() + ":" + frame.getLineNumber();
+                }
+            }
+        }
+        return "unknown";
     }
 }

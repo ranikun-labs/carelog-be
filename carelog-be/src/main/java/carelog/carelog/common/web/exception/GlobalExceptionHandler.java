@@ -2,6 +2,7 @@ package carelog.carelog.common.web.exception;
 
 import carelog.carelog.auth.app.port.oauth.OAuthStateStoreUnavailableException;
 import carelog.carelog.common.idempotency.IdempotencyKeyReusedException;
+import carelog.carelog.common.logging.ExceptionTypeChain;
 import carelog.carelog.common.web.dto.response.ApiResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.validation.FieldError;
@@ -86,7 +87,9 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Object>> handleGlobalException(Exception e) {
-        log.error("Unhandled exception occurred: {}", e.getMessage(), e);
+        // 예외 메시지와 stack trace에는 DB 값 등 개인정보가 들어갈 수 있다. 종류, 원인 체인, 발생 위치만 남긴다.
+        log.error("Unhandled exception occurred: {} causes={} at={}",
+                e.getClass().getSimpleName(), ExceptionTypeChain.causeChain(e), ExceptionTypeChain.location(e));
         ApiResponse<Object> response = ApiResponse.of(HttpStatus.INTERNAL_SERVER_ERROR, "서버에 예상치 못한 오류가 발생했습니다.");
         return new ResponseEntity<>(response, HttpStatus.INTERNAL_SERVER_ERROR);
     }
