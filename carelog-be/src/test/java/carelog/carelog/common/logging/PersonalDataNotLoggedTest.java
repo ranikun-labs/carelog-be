@@ -8,13 +8,14 @@ import carelog.carelog.auth.web.JwtAccessDeniedHandler;
 import carelog.carelog.auth.web.JwtAuthenticationEntryPoint;
 import carelog.carelog.common.config.InternalLoopbackOnlyFilter;
 import carelog.carelog.common.config.aop.LoggingAspect;
-import carelog.carelog.common.web.LogProbeController;
 import carelog.carelog.common.web.exception.CustomException;
 import carelog.carelog.common.web.exception.ExceptionStatus;
 import carelog.carelog.common.web.exception.GlobalExceptionHandler;
 import carelog.carelog.identity.domain.PasswordCredential;
 import carelog.carelog.identity.domain.PasswordCredentialRepository;
+import carelog.carelog.user.app.UserService;
 import carelog.carelog.user.domain.UserRepository;
+import carelog.carelog.user.web.UserController;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -36,8 +37,10 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.web.context.request.RequestContextHolder;
-import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.servlet.HandlerMapping;
 
 import java.time.Clock;
 import java.util.Objects;
@@ -49,6 +52,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * 개인정보나 자유 입력 글이 로그에 남지 않는지, 추적에 필요한 오류 종류·내부 ID는 남는지 루트 로거에서 확인한다.
@@ -65,11 +70,15 @@ class PersonalDataNotLoggedTest {
     private final ObjectMapper objectMapper =
             new ObjectMapper().findAndRegisterModules().disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
     private Level previousLevel;
+    private Level previousRootLevel;
 
     @BeforeEach
     void capture() {
         previousLevel = app.getLevel();
         app.setLevel(Level.TRACE);
+        // 실행 환경 기본값과 같게 둔다. 프레임워크 DEBUG 로그는 이 시험의 대상이 아니다.
+        previousRootLevel = root.getLevel();
+        root.setLevel(Level.INFO);
         appender.start();
         root.addAppender(appender);
     }
@@ -77,8 +86,8 @@ class PersonalDataNotLoggedTest {
     @AfterEach
     void release() {
         root.detachAppender(appender);
+        root.setLevel(previousRootLevel);
         app.setLevel(previousLevel);
-        RequestContextHolder.resetRequestAttributes();
         SecurityContextHolder.clearContext();
     }
 
@@ -147,6 +156,7 @@ class PersonalDataNotLoggedTest {
     })
     void 인증과_인가_실패는_경로의_개인정보와_예외_메시지를_남기지_않고_응답은_그대로다(String uri) throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", uri);
+        request.setQueryString("name=" + SENTINEL);
         MockHttpServletResponse unauthorized = new MockHttpServletResponse();
         MockHttpServletResponse forbidden = new MockHttpServletResponse();
 
@@ -159,7 +169,7 @@ class PersonalDataNotLoggedTest {
         assertThat(forbidden.getStatus()).isEqualTo(403);
         assertThat(objectMapper.readTree(unauthorized.getContentAsString()).get("path").asText()).isEqualTo(uri);
         assertThat(objectMapper.readTree(forbidden.getContentAsString()).get("path").asText()).isEqualTo(uri);
-        assertLogged("BadCredentialsException", "AccessDeniedException");
+        assertLogged("[GET] (route unknown) - BadCredentialsException", "[GET] (route unknown) - AccessDeniedException");
         assertNoPersonalData();
     }
 
@@ -177,20 +187,32 @@ class PersonalDataNotLoggedTest {
     }
 
     @Test
-    void 컨트롤러_실행_로그는_경로의_이메일을_가리고_공개_ID는_유지한다() {
-        UUID publicId = UUID.randomUUID();
-        AspectJProxyFactory factory = new AspectJProxyFactory(new LogProbeController());
+    void 실제_요청의_컨트롤러_로그는_주소와_쿼리_대신_경로_틀을_남긴다() throws Exception {
+        UserService users = mock(UserService.class);
+        when(users.findUserByUserId(any(), any())).thenThrow(new CustomException(ExceptionStatus.USER_NOT_FOUND));
+        AspectJProxyFactory factory = new AspectJProxyFactory(new UserController(users));
         factory.setProxyTargetClass(true);
         factory.addAspect(new LoggingAspect());
-        LogProbeController controller = factory.getProxy();
+        MockMvc mvc = MockMvcBuilders.standaloneSetup((Object) factory.getProxy())
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
 
-        useRequest("/api/v1/users/email/" + EMAIL);
-        controller.call(null);
-        assertThatThrownBy(() -> controller.call(EMAIL)).isInstanceOf(IllegalStateException.class);
-        useRequest("/api/v1/users/" + publicId);
-        controller.call(null);
+        mvc.perform(get("/users/email/{email}", EMAIL).queryParam("name", SENTINEL)).andExpect(status().isOk());
+        mvc.perform(get("/users/user-id/{userId}", SENTINEL)).andExpect(status().isNotFound());
 
-        assertLogged("/api/v1/users/email/{masked}", "/api/v1/users/" + publicId, "IllegalStateException");
+        assertLogged("[GET] /users/email/{email}", "[GET] /users/user-id/{userId}", "SUCCESS", "FAILED", "CustomException");
+        assertNoPersonalData();
+    }
+
+    @Test
+    void 경로_틀이_정해진_뒤의_인가_실패는_틀을_남긴다() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/users/email/" + EMAIL);
+        request.setAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE, "/users/email/{email}");
+
+        new JwtAccessDeniedHandler(objectMapper, Clock.systemUTC())
+                .handle(request, new MockHttpServletResponse(), new AccessDeniedException(EMAIL));
+
+        assertLogged("[GET] /users/email/{email} - AccessDeniedException");
         assertNoPersonalData();
     }
 
@@ -212,11 +234,6 @@ class PersonalDataNotLoggedTest {
         assertThatThrownBy(() -> adapter.authenticate(SENTINEL, "raw-" + SENTINEL))
                 .isInstanceOfSatisfying(CustomException.class,
                         e -> assertThat(e.getExceptionStatus()).isEqualTo(ExceptionStatus.INVALID_CREDENTIALS));
-    }
-
-    private static void useRequest(String uri) {
-        RequestContextHolder.setRequestAttributes(
-                new ServletRequestAttributes(new MockHttpServletRequest("GET", uri)));
     }
 
     private String messages() {

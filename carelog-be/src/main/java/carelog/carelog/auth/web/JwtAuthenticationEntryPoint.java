@@ -1,6 +1,6 @@
 package carelog.carelog.auth.web;
 
-import carelog.carelog.common.logging.RequestPathMasker;
+import carelog.carelog.common.logging.RequestRoute;
 import carelog.carelog.common.web.dto.response.ErrorResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -32,9 +32,9 @@ public class JwtAuthenticationEntryPoint implements AuthenticationEntryPoint {
             HttpServletResponse response,
             AuthenticationException authException)
             throws IOException, ServletException {
-        // 경로의 로그인 ID·이메일과 예외 메시지는 남기지 않는다. 예외 종류로 원인을 구분한다.
-        log.error("인증 실패: {} - {}",
-                RequestPathMasker.mask(request.getRequestURI()), authException.getClass().getSimpleName());
+        // 실제 주소와 예외 메시지는 개인정보를 담을 수 있어 남기지 않는다. 경로 틀과 예외 종류로 원인을 구분한다.
+        log.error("인증 실패: [{}] {} - {}",
+                request.getMethod(), RequestRoute.of(request), authException.getClass().getSimpleName());
 
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding("UTF-8");
