@@ -128,6 +128,9 @@ jobs:
             --tests 'carelog.carelog.journal.infra.DynamoJournalTemplateRepositoryAdapterTest' \
             --tests 'carelog.carelog.journal.infra.JournalTemplateDynamoMapperTest' \
             --tests 'carelog.carelog.journal.infra.JournalTemplateStoreSelectionTest' \
+            --tests 'carelog.carelog.customer.CustomerBoundaryArchitectureTest' \
+            --tests 'carelog.carelog.customerevent.*' \
+            --tests 'carelog.carelog.relation.*' \
             --no-daemon --stacktrace --console=plain
 
       - name: Verify RPL-465 permission tests executed and passed
@@ -160,6 +163,22 @@ jobs:
               "carelog.carelog.journal.infra.DynamoJournalTemplateRepositoryAdapterTest",
               "carelog.carelog.journal.infra.JournalTemplateDynamoMapperTest",
               "carelog.carelog.journal.infra.JournalTemplateStoreSelectionTest",
+              # RPL-606: 저장소 전환 대상(진료 일지·담당 관계·일정·멱등 기록)의 계약·경계·동시성 실행 증거
+              # 저장소 시험을 새로 만들면 위 실행 목록과 여기에 함께 추가한다(없거나 0건·skipped는 실패).
+              "carelog.carelog.journal.infra.JpaRelationJournalRepositoryAdapterIntegrationTest",
+              "carelog.carelog.journal.infra.JpaRelationJournalRepositoryAdapterTest",
+              "carelog.carelog.journal.RelationJournalBoundaryArchitectureTest",
+              "carelog.carelog.journal.JournalRelationOwnershipIntegrationTest",
+              "carelog.carelog.journal.JournalSingleActiveRevisionIntegrationTest",
+              "carelog.carelog.relation.RelationConcurrentCreateIntegrationTest",
+              "carelog.carelog.customer.CustomerBoundaryArchitectureTest",
+              "carelog.carelog.customer.CustomerProductApiIntegrationTest",
+              "carelog.carelog.customerevent.CustomerEventProductApiIntegrationTest",
+              "carelog.carelog.customerevent.CustomerEventConcurrencyIntegrationTest",
+              "carelog.carelog.customerevent.domain.CustomerEventTest",
+              "carelog.carelog.idempotency.IdempotentCreateIntegrationTest",
+              "carelog.carelog.common.idempotency.IdempotencyFingerprintTest",
+              "carelog.carelog.common.idempotency.IdempotencyKeyValidatorTest",
           ]
           failed = False
           for fqn in required:
