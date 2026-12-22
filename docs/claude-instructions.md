@@ -157,7 +157,7 @@ userRepository.deleteById(id);
 | **프레임워크** | Spring Boot 3.x, Spring Data JPA |
 | **DB** | PostgreSQL, QueryDSL (동적 쿼리) |
 | **보안** | Spring Security, JWT, BCrypt |
-| **암호화** | Jasypt (필드 레벨) |
+| **암호화** | 개인정보 저장 전 서버 암호화 (RPL-424의 결정을 따른다) |
 | **이벤트** | Spring Events + `@Async` |
 | **테스트** | JUnit 5, `@DataJpaTest`, `@WebMvcTest` |
 | **문서화** | Swagger (Springdoc) |
