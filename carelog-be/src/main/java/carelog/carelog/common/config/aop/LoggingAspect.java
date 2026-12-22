@@ -1,7 +1,7 @@
 package carelog.carelog.common.config.aop;
 
 import carelog.carelog.common.logging.ExceptionTypeChain;
-import carelog.carelog.common.logging.RequestPathMasker;
+import carelog.carelog.common.logging.RequestRoute;
 import jakarta.servlet.http.*;
 import lombok.extern.slf4j.*;
 import org.aspectj.lang.*;
@@ -25,12 +25,12 @@ public class LoggingAspect {
         HttpServletRequest request = getCurrentRequest();
 
         String method = request.getMethod();
-        // 경로에 로그인 ID·이메일이 들어가는 API가 있어 가린 경로만 남긴다.
-        String url = RequestPathMasker.mask(request.getRequestURI());
+        // 실제 주소에는 로그인 ID·이메일이 들어갈 수 있어 경로 틀만 남긴다.
+        String route = RequestRoute.of(request);
         String className = getSimpleClassName(joinPoint);
         String methodName = joinPoint.getSignature().getName();
 
-        log.info("=====> [{}] {} - {}.{}", method, url, className, methodName);
+        log.info("=====> [{}] {} - {}.{}", method, route, className, methodName);
 
         // Request 파라미터 로깅(민감정보 제외)
         Object[] args = joinPoint.getArgs();
@@ -46,13 +46,13 @@ public class LoggingAspect {
         try {
             result = joinPoint.proceed();
             long duration = System.currentTimeMillis() - startTime;
-            log.info("<===== [{}] {} - ✅ SUCCESS ({}ms)", method, url, duration);
+            log.info("<===== [{}] {} - ✅ SUCCESS ({}ms)", method, route, duration);
             return result;
         } catch (Exception e) {
             long duration = System.currentTimeMillis() - startTime;
             // 예외 메시지는 개인정보를 담을 수 있어 로그에 남기지 않는다. 타입 이름 체인만 기록한다.
             log.error("<===== [{}] {} -  ❌ FAILED ({}ms) - {} causes={}",
-                    method, url, duration, e.getClass().getSimpleName(), ExceptionTypeChain.causeChain(e));
+                    method, route, duration, e.getClass().getSimpleName(), ExceptionTypeChain.causeChain(e));
             throw e;
         }
     }
