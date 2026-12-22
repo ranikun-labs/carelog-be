@@ -100,4 +100,23 @@ class JournalTemplateStoreSelectionTest {
                 .withPropertyValues("spring.profiles.active=test,prod")
                 .run(context -> assertThat(context).hasFailed());
     }
+
+    @Test
+    void 접속_주소나_테이블_이름이_비면_시작에서_실패한다() {
+        for (String setting : new String[]{"endpoint", "table-name"}) {
+            runner.withPropertyValues(DYNAMO_SETTINGS).withPropertyValues(
+                    "spring.profiles.active=test", "carelog.journal-template.dynamodb." + setting + "= ")
+                    .run(context -> assertThat(context).hasFailed());
+        }
+    }
+
+    @Test
+    void 접속_주소_설정이_없으면_시작에서_실패한다() {
+        runner.withPropertyValues(
+                "carelog.journal-template.store=dynamodb",
+                "carelog.journal-template.dynamodb.table-name=carelog-journal-template-test",
+                "carelog.journal-template.dynamodb.region=ap-northeast-2",
+                "spring.profiles.active=test"
+        ).run(context -> assertThat(context).hasFailed());
+    }
 }

@@ -9,20 +9,20 @@ import carelog.carelog.user.domain.User;
 import carelog.carelog.user.domain.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.dao.ConcurrencyFailureException;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.CancellationReason;
-import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.GetItemResponse;
-import software.amazon.awssdk.services.dynamodb.model.PutItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsResponse;
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -32,6 +32,7 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -102,6 +103,8 @@ class DynamoCustomerEventRepositoryAdapterTest {
 
         assertThat(create()).isPresent();
         assertThat(built).hasValue(1);
+        // 우리 코드의 재시도는 앞선 시도와 다른 요청이므로 토큰도 새로 만든다.
+        assertThat(sentTokens()).hasSize(2).doesNotContainNull().doesNotHaveDuplicates();
     }
 
     @Test
@@ -150,12 +153,28 @@ class DynamoCustomerEventRepositoryAdapterTest {
         stored.recordAudit(TIME, TIME, "SYSTEM", "SYSTEM");
         when(dynamoDb.getItem(any(GetItemRequest.class)))
                 .thenReturn(found(CustomerEventDynamoMapper.toItem(stored, 1)));
-        when(dynamoDb.putItem(any(PutItemRequest.class)))
-                .thenThrow(ConditionalCheckFailedException.builder().build());
+        when(dynamoDb.transactWriteItems(any(TransactWriteItemsRequest.class)))
+                .thenThrow(canceled("ConditionalCheckFailed"));
 
         assertThatThrownBy(() -> adapter.update(org, stored.getPublicId(), CustomerEvent::cancel))
                 .isInstanceOf(ConcurrencyFailureException.class);
-        verify(dynamoDb, times(DynamoCustomerEventRepositoryAdapter.MAX_ATTEMPTS)).putItem(any(PutItemRequest.class));
+        assertThat(sentTokens()).hasSize(DynamoCustomerEventRepositoryAdapter.MAX_ATTEMPTS).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void 변경이_용량_초과나_검증_실패로_취소되면_재시도하지_않고_그대로_알린다() {
+        CustomerEvent stored = event();
+        stored.recordAudit(TIME, TIME, "SYSTEM", "SYSTEM");
+        when(dynamoDb.getItem(any(GetItemRequest.class)))
+                .thenReturn(found(CustomerEventDynamoMapper.toItem(stored, 1)));
+        for (String code : new String[]{"ThrottlingError", "ValidationError", "ItemCollectionSizeLimitExceeded"}) {
+            TransactionCanceledException canceled = canceled(code);
+            when(dynamoDb.transactWriteItems(any(TransactWriteItemsRequest.class))).thenThrow(canceled);
+
+            assertThatThrownBy(() -> adapter.update(org, stored.getPublicId(), CustomerEvent::cancel))
+                    .isSameAs(canceled);
+        }
+        assertThat(sentTokens()).hasSize(3);
     }
 
     @Test
@@ -167,7 +186,7 @@ class DynamoCustomerEventRepositoryAdapterTest {
 
         assertThat(adapter.update(org, stored.getPublicId(), event -> event.updateNote("메모")))
                 .get().extracting(CustomerEvent::getUpdatedAt).isEqualTo(TIME);
-        verify(dynamoDb, never()).putItem(any(PutItemRequest.class));
+        verify(dynamoDb, never()).transactWriteItems(any(TransactWriteItemsRequest.class));
     }
 
     private Optional<CustomerEvent> create() {
@@ -175,6 +194,12 @@ class DynamoCustomerEventRepositoryAdapterTest {
             built.incrementAndGet();
             return event();
         });
+    }
+
+    private List<String> sentTokens() {
+        ArgumentCaptor<TransactWriteItemsRequest> sent = ArgumentCaptor.forClass(TransactWriteItemsRequest.class);
+        verify(dynamoDb, atLeastOnce()).transactWriteItems(sent.capture());
+        return sent.getAllValues().stream().map(TransactWriteItemsRequest::clientRequestToken).toList();
     }
 
     private CustomerEvent event() {

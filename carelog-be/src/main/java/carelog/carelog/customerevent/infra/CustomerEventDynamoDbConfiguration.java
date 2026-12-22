@@ -26,8 +26,9 @@ class CustomerEventDynamoDbConfiguration {
     DynamoDbClient customerEventDynamoDbClient(
             Environment environment,
             @Value("${carelog.customer-event.dynamodb.region}") String region,
-            @Value("${carelog.customer-event.dynamodb.endpoint:}") String endpoint
+            @Value("${carelog.customer-event.dynamodb.endpoint:}") String endpoint,
+            @Value("${carelog.customer-event.dynamodb.table-name:}") String tableName
     ) {
-        return GuardedDynamoDbClientFactory.create(environment, "고객 일정", region, endpoint);
+        return GuardedDynamoDbClientFactory.create(environment, "고객 일정", region, endpoint, tableName);
     }
 }
