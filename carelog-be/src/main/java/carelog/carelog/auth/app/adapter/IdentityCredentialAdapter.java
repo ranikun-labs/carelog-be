@@ -36,8 +36,9 @@ public class IdentityCredentialAdapter implements CredentialPort {
         Optional<PasswordCredential> credentialOpt = passwordCredentialRepository.findByLoginId(userId);
 
         if (credentialOpt.isEmpty() || !passwordEncoder.matches(password, credentialOpt.get().getPasswordHash())) {
-            // 로그인 실패 운영 로그: userId만 남기고 비밀번호/토큰은 남기지 않는다.
-            log.warn("로그인 실패 - userId: {}", userId);
+            // 로그인 ID는 사용자가 입력한 값이라 남기지 않는다. 계정이 있으면 내부 accountId로 추적한다.
+            log.warn("로그인 실패 - accountId: {}",
+                    credentialOpt.map(PasswordCredential::getAccountId).map(Object::toString).orElse("unknown"));
             throw new CustomException(ExceptionStatus.INVALID_CREDENTIALS);
         }
 

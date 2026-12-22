@@ -1,5 +1,6 @@
 package carelog.carelog.auth.web;
 
+import carelog.carelog.common.logging.RequestPathMasker;
 import carelog.carelog.common.web.dto.response.ErrorResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.ServletException;
@@ -30,7 +31,9 @@ public class JwtAccessDeniedHandler implements AccessDeniedHandler {
             HttpServletResponse response,
             AccessDeniedException accessDeniedException
     ) throws IOException, ServletException {
-        log.error("인가 실패: {} - {}", request.getRequestURI(), accessDeniedException.getMessage());
+        // 경로의 로그인 ID·이메일과 예외 메시지는 남기지 않는다. 예외 종류로 원인을 구분한다.
+        log.error("인가 실패: {} - {}",
+                RequestPathMasker.mask(request.getRequestURI()), accessDeniedException.getClass().getSimpleName());
 
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding("UTF-8");

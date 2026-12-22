@@ -1,5 +1,6 @@
 package carelog.carelog.common.config;
 
+import carelog.carelog.common.logging.RequestPathMasker;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -91,7 +92,8 @@ public final class InternalLoopbackOnlyFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
-        log.warn("internal loopback-only 거부: path={}, peer={}", request.getRequestURI(), request.getRemoteAddr());
+        log.warn("internal loopback-only 거부: path={}, peer={}",
+                RequestPathMasker.mask(request.getRequestURI()), request.getRemoteAddr());
         SecurityContextHolder.clearContext();
         response.setStatus(HttpServletResponse.SC_FORBIDDEN);
     }
