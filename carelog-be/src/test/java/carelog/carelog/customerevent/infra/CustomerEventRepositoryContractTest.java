@@ -1,5 +1,9 @@
 package carelog.carelog.customerevent.infra;
 
+import carelog.carelog.common.idempotency.IdempotencyFingerprint;
+import carelog.carelog.common.idempotency.IdempotencyKeyReusedException;
+import carelog.carelog.common.idempotency.IdempotencyOperation;
+import carelog.carelog.common.idempotency.IdempotencyScope;
 import carelog.carelog.common.web.exception.CustomException;
 import carelog.carelog.common.web.exception.ExceptionStatus;
 import carelog.carelog.customerevent.domain.CustomerEvent;
@@ -40,6 +44,8 @@ abstract class CustomerEventRepositoryContractTest {
     private static final OffsetDateTime FROM = OffsetDateTime.parse("2026-08-20T00:00:00+09:00");
     private static final OffsetDateTime TO = OffsetDateTime.parse("2026-08-21T00:00:00+09:00");
 
+    private static final UUID MANAGER = UUID.fromString("11111111-2222-3333-4444-555555555555");
+
     protected abstract CustomerEventRepository repository();
 
     protected abstract User newCustomer(UUID organizationId);
@@ -58,8 +64,20 @@ abstract class CustomerEventRepositoryContractTest {
     }
 
     private UUID save(UUID org, CustomerEvent event) {
-        event.assignOrganization(org);
-        return committed(() -> repository().save(event)).getPublicId();
+        return create(scope(org, "key-" + UUID.randomUUID()), "요청", () -> event).orElseThrow().getPublicId();
+    }
+
+    private static IdempotencyScope scope(UUID org, String key) {
+        return IdempotencyScope.of(org, MANAGER, IdempotencyOperation.CUSTOMER_EVENT_CREATE, key);
+    }
+
+    /** 생성은 포트가 스스로 확정하므로 {@link #committed}로 감싸지 않는다. */
+    private Optional<CustomerEvent> create(IdempotencyScope scope, String request, Supplier<CustomerEvent> newEvent) {
+        return repository().create(scope, IdempotencyFingerprint.calculate(scope.operation(), request), () -> {
+            CustomerEvent event = newEvent.get();
+            event.assignOrganization(scope.organizationId());
+            return event;
+        });
     }
 
     private Optional<CustomerEvent> find(UUID org, UUID eventId) {
@@ -297,6 +315,135 @@ abstract class CustomerEventRepositoryContractTest {
                 assertThat(found.getDescriptor()).isEqualTo("새 제목");
                 assertThat(found.getNote()).isEqualTo("새 메모");
             });
+        }
+    }
+
+    @Test
+    void 같은_키와_같은_요청은_새로_만들지_않고_현재_상태를_돌려준다() {
+        UUID org = UUID.randomUUID();
+        User customer = newCustomer(org);
+        IdempotencyScope scope = scope(org, "replay");
+        UUID eventId = create(scope, "요청", () -> CustomerEvent.createPlanned(customer, FROM, "상담", "메모"))
+                .orElseThrow().getPublicId();
+        update(org, eventId, CustomerEvent::cancel);
+
+        assertThat(create(scope, "요청", () -> CustomerEvent.createPlanned(customer, FROM, "상담", "메모")))
+                .get().satisfies(replayed -> {
+                    assertThat(replayed.getPublicId()).isEqualTo(eventId);
+                    assertThat(replayed.getStatus()).isEqualTo(CustomerEventStatus.CANCELLED);
+                    assertThat(replayed.getCustomer().getPublicId()).isEqualTo(customer.getPublicId());
+                });
+        assertThat(schedule(org, 10)).containsExactly(eventId);
+    }
+
+    @Test
+    void 같은_키와_다른_요청은_거절하고_아무것도_만들지_않는다() {
+        UUID org = UUID.randomUUID();
+        User customer = newCustomer(org);
+        IdempotencyScope scope = scope(org, "reused");
+        UUID eventId = create(scope, "요청", () -> CustomerEvent.createPlanned(customer, FROM, "상담", "메모"))
+                .orElseThrow().getPublicId();
+
+        assertThatThrownBy(() -> create(scope, "다른 요청",
+                () -> CustomerEvent.createPlanned(customer, FROM, "다른 상담", null)))
+                .isInstanceOf(IdempotencyKeyReusedException.class);
+
+        assertThat(schedule(org, 10)).containsExactly(eventId);
+        assertThat(find(org, eventId)).get().extracting(CustomerEvent::getDescriptor).isEqualTo("상담");
+    }
+
+    @Test
+    void 조직이나_매니저가_다르면_같은_키도_서로_독립이다() {
+        UUID org = UUID.randomUUID();
+        UUID otherOrg = UUID.randomUUID();
+        User customer = newCustomer(org);
+        User otherCustomer = newCustomer(otherOrg);
+        IdempotencyScope otherManager = IdempotencyScope.of(
+                org, UUID.randomUUID(), IdempotencyOperation.CUSTOMER_EVENT_CREATE, "shared");
+
+        UUID first = create(scope(org, "shared"), "요청",
+                () -> CustomerEvent.createPlanned(customer, FROM, null, null)).orElseThrow().getPublicId();
+        UUID second = create(otherManager, "요청",
+                () -> CustomerEvent.createPlanned(customer, FROM.plusHours(1), null, null)).orElseThrow().getPublicId();
+        UUID third = create(scope(otherOrg, "shared"), "다른 요청",
+                () -> CustomerEvent.createPlanned(otherCustomer, FROM, null, null)).orElseThrow().getPublicId();
+
+        assertThat(schedule(org, 10)).containsExactly(first, second);
+        assertThat(schedule(otherOrg, 10)).containsExactly(third);
+    }
+
+    @Test
+    void 만들다_실패하면_키도_남지_않아_같은_키로_다시_만들_수_있다() {
+        UUID org = UUID.randomUUID();
+        User customer = newCustomer(org);
+        IdempotencyScope scope = scope(org, "retry");
+
+        assertThatThrownBy(() -> create(scope, "요청", () -> {
+            throw new CustomException(ExceptionStatus.CUSTOMER_NOT_FOUND);
+        })).isInstanceOf(CustomException.class);
+        // 저장 단계의 실패: 제목 한도(200자) 초과
+        assertThatThrownBy(() -> create(scope, "요청",
+                () -> CustomerEvent.createPlanned(customer, FROM, "가".repeat(201), null)))
+                .isInstanceOf(RuntimeException.class);
+        assertThat(schedule(org, 10)).isEmpty();
+
+        UUID eventId = create(scope, "고친 요청",
+                () -> CustomerEvent.createPlanned(customer, FROM, "가".repeat(200), null)).orElseThrow().getPublicId();
+        assertThat(schedule(org, 10)).containsExactly(eventId);
+    }
+
+    @Test
+    void 같은_키와_같은_요청이_동시에_와도_한_건만_만들고_모두_같은_이벤트를_받는다() throws Exception {
+        UUID org = UUID.randomUUID();
+        User customer = newCustomer(org);
+        for (int round = 0; round < 10; round++) {
+            List<String> outcomes = createConcurrently(org, customer, "same-" + round, List.of("요청", "요청", "요청", "요청"));
+
+            assertThat(outcomes.stream().distinct()).hasSize(1).doesNotContain("거절");
+            assertThat(history(org, customer, 100)).hasSize(round + 1);
+        }
+    }
+
+    @Test
+    void 같은_키와_다른_요청이_동시에_오면_하나만_만들고_나머지는_거절한다() throws Exception {
+        UUID org = UUID.randomUUID();
+        User customer = newCustomer(org);
+        for (int round = 0; round < 10; round++) {
+            List<String> outcomes = createConcurrently(org, customer, "diff-" + round, List.of("가", "나", "다", "라"));
+
+            assertThat(outcomes).filteredOn("거절"::equals).hasSize(3);
+            assertThat(history(org, customer, 100)).hasSize(round + 1);
+        }
+    }
+
+    private List<String> createConcurrently(UUID org, User customer, String key, List<String> requests) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(requests.size());
+        try {
+            CountDownLatch ready = new CountDownLatch(requests.size());
+            CountDownLatch go = new CountDownLatch(1);
+            List<Future<String>> futures = new ArrayList<>();
+            for (String request : requests) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    go.await();
+                    try {
+                        return create(scope(org, key), request,
+                                () -> CustomerEvent.createPlanned(customer, FROM, null, null))
+                                .orElseThrow().getPublicId().toString();
+                    } catch (IdempotencyKeyReusedException e) {
+                        return "거절";
+                    }
+                }));
+            }
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            go.countDown();
+            List<String> outcomes = new ArrayList<>();
+            for (Future<String> future : futures) {
+                outcomes.add(future.get(30, TimeUnit.SECONDS));
+            }
+            return outcomes;
+        } finally {
+            pool.shutdownNow();
         }
     }
 
