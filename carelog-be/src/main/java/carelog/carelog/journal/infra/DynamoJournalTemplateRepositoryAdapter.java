@@ -102,12 +102,16 @@ class DynamoJournalTemplateRepositoryAdapter implements JournalTemplateRepositor
 
         try {
             dynamoDb.putItem(request.build());
-        } catch (ConditionalCheckFailedException e) {
+        } catch (RuntimeException e) {
+            // 조건 실패뿐 아니라 모든 실패(네트워크·스로틀링 등)에서 엔티티 감사 값을 원래대로 되돌린다.
             template.recordAudit(previousCreatedAt, previousUpdatedAt, previousCreatedBy, previousUpdatedBy);
-            if (isNew) {
-                throw new IllegalStateException("같은 식별자의 진료 기록 템플릿이 이미 있어 생성을 거부했다", e);
+            if (e instanceof ConditionalCheckFailedException) {
+                if (isNew) {
+                    throw new IllegalStateException("같은 식별자의 진료 기록 템플릿이 이미 있어 생성을 거부했다", e);
+                }
+                throw new IllegalStateException("저장된 적 없는 진료 기록 템플릿은 갱신할 수 없다", e);
             }
-            throw new IllegalStateException("저장된 적 없는 진료 기록 템플릿은 갱신할 수 없다", e);
+            throw e;
         }
         return template;
     }
