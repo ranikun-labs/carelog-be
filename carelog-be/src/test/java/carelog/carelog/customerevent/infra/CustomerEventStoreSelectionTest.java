@@ -82,4 +82,12 @@ class CustomerEventStoreSelectionTest {
         runner.withPropertyValues("carelog.customer-event.store=dynamo")
                 .run(context -> assertThat(context).hasFailed());
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"endpoint", "table-name"})
+    void 접속_주소나_테이블_이름이_비면_시작에서_실패한다(String setting) {
+        runner.withPropertyValues(DYNAMO_SETTINGS).withPropertyValues(
+                "spring.profiles.active=test", "carelog.customer-event.dynamodb." + setting + "= ")
+                .run(context -> assertThat(context).hasFailed());
+    }
 }
