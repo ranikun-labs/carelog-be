@@ -330,7 +330,7 @@ Auth DB:      users (신원, 크리덴셜)              ← 서비스 무관
 | 데이터 보호         | Journal 온프레미스 처리, 로컬 LLM               |
 | Journal 무결성    | append-only, Hard Delete 금지            |
 | 인증 확장성         | 비즈니스 서버 추가 시 Auth 서버 무수정 (JWKS + aud)  |
-| PII 암호화         | 암호화 책임은 서버(`AttributeConverter`) — 클라이언트 pass-through 금지 |
+| PII 암호화         | 암호화 책임은 서버 — 클라이언트 pass-through 금지. 대상 필드와 방식은 RPL-424의 결정을 따른다 |
 
 ---
 
