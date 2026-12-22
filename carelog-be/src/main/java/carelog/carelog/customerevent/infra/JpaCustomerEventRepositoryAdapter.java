@@ -1,5 +1,7 @@
 package carelog.carelog.customerevent.infra;
 
+import carelog.carelog.common.idempotency.IdempotencyScope;
+import carelog.carelog.common.idempotency.IdempotentCreateExecutor;
 import carelog.carelog.customerevent.domain.CustomerEvent;
 import carelog.carelog.customerevent.domain.CustomerEventRepository;
 import lombok.RequiredArgsConstructor;
@@ -12,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /** JPA 기반 CustomerEventRepository 구현. 조직 조건은 모든 쿼리에 명시한다. */
 @Repository
@@ -19,10 +22,26 @@ import java.util.function.Consumer;
 class JpaCustomerEventRepositoryAdapter implements CustomerEventRepository {
 
     private final CustomerEventJpaRepository jpaRepository;
+    private final IdempotentCreateExecutor idempotentCreateExecutor;
 
+    /** 멱등 기록은 고객 생성과 같은 PostgreSQL 테이블·실행기를 쓴다. 두 INSERT가 한 트랜잭션에서 확정된다. */
     @Override
-    public CustomerEvent save(CustomerEvent event) {
-        return jpaRepository.save(event);
+    public Optional<CustomerEvent> create(
+            IdempotencyScope scope, String requestFingerprint, Supplier<CustomerEvent> newEvent) {
+        return idempotentCreateExecutor.execute(
+                scope,
+                requestFingerprint,
+                () -> {
+                    CustomerEvent saved = jpaRepository.save(newEvent.get());
+                    return new IdempotentCreateExecutor.Created<>(saved.getPublicId(), Optional.of(saved));
+                },
+                eventId -> {
+                    Optional<CustomerEvent> found =
+                            jpaRepository.findByOrganizationIdAndPublicId(scope.organizationId(), eventId);
+                    // 트랜잭션이 끝난 뒤에도 고객 식별자를 읽을 수 있게 지연 로딩을 여기서 끝낸다.
+                    found.ifPresent(event -> event.getCustomer().getPublicId());
+                    return found;
+                });
     }
 
     @Override
