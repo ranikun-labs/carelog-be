@@ -32,4 +32,15 @@ public abstract class BaseEntity {
     @Column(name = "updated_by")
     private String updatedBy;
 
+    /**
+     * JPA 감사 리스너가 아닌 저장소 어댑터(예: DynamoDB)가 감사 값을 기록할 때 쓴다.
+     * JPA 경로에서는 호출하지 않으며, 기존 @CreatedDate/@LastModifiedDate 동작은 바뀌지 않는다.
+     */
+    protected void recordAudit(OffsetDateTime createdAt, OffsetDateTime updatedAt, String createdBy, String updatedBy) {
+        this.createdAt = createdAt;
+        this.updatedAt = updatedAt;
+        this.createdBy = createdBy;
+        this.updatedBy = updatedBy;
+    }
+
 }

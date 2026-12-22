@@ -2,6 +2,7 @@ package carelog.carelog.journal.infra;
 
 import carelog.carelog.CarelogApplication;
 import carelog.carelog.PostgreSqlTestContainerConfiguration;
+import carelog.carelog.common.config.TenantContext;
 import carelog.carelog.journal.domain.JournalTemplate;
 import carelog.carelog.journal.domain.JournalTemplateRepository;
 import carelog.carelog.journal.domain.JournalTemplateStatus;
@@ -43,6 +44,20 @@ class JpaJournalTemplateRepositoryAdapterIntegrationTest extends JournalTemplate
     protected void flushAndClear() {
         entityManager.flush();
         entityManager.clear();
+    }
+
+    /** 서비스의 TenantAspect와 같은 방식으로 조직 필터를 건다. */
+    @Override
+    protected void enterOrganization(UUID organizationId) {
+        TenantContext.set(organizationId);
+        entityManager.unwrap(Session.class).enableFilter("organizationFilter")
+                .setParameter("organizationId", organizationId);
+    }
+
+    @Override
+    protected void exitOrganization() {
+        TenantContext.clear();
+        entityManager.unwrap(Session.class).disableFilter("organizationFilter");
     }
 
     @Test

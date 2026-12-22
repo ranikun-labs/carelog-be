@@ -28,6 +28,13 @@ class JournalBoundaryArchitectureTest {
                     .because("Spring Data 타입(Page·Specification·JpaRepository)은 서비스에 노출하지 않는다");
 
     @ArchTest
+    static final ArchRule journal_domain_과_app은_AWS_SDK에_의존하지_않는다 =
+            noClasses()
+                    .that().resideInAnyPackage("carelog.carelog.journal.domain..", "carelog.carelog.journal.app..")
+                    .should().dependOnClassesThat().resideInAPackage("software.amazon.awssdk..")
+                    .because("AWS SDK 타입은 infra 어댑터 안에만 머문다. 도메인·서비스는 저장소 기술을 모른다");
+
+    @ArchTest
     static final ArchRule journal_template_포트는_Spring_Data_타입에_의존하지_않는다 =
             noClasses()
                     .that().haveFullyQualifiedName("carelog.carelog.journal.domain.JournalTemplateRepository")

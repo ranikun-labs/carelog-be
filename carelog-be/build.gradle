@@ -65,6 +65,11 @@ dependencies {
 
     // Redis
     implementation 'org.springframework.boot:spring-boot-starter-data-redis'
+
+    // AWS SDK v2 (DynamoDB 저장소 어댑터). 버전은 platform-services와 같은 2.60.3 BOM으로 맞춘다.
+    // 기본값은 꺼져 있으며(carelog.journal-template.store=jpa), 이 의존성은 어댑터 클래스 로딩에만 쓰인다.
+    implementation platform('software.amazon.awssdk:bom:2.60.3')
+    implementation 'software.amazon.awssdk:dynamodb'
     runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
 
 }
