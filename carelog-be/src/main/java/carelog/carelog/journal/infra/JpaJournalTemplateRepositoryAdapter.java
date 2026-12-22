@@ -4,6 +4,7 @@ import carelog.carelog.journal.domain.JournalTemplate;
 import carelog.carelog.journal.domain.JournalTemplateRepository;
 import carelog.carelog.journal.domain.JournalTemplateStatus;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -17,6 +18,8 @@ import java.util.UUID;
  */
 @Repository
 @RequiredArgsConstructor
+// 기본 저장소다. carelog.journal-template.store가 없거나 jpa면 활성, dynamodb면 비활성(DynamoDB 어댑터와 상호 배타).
+@ConditionalOnProperty(prefix = "carelog.journal-template", name = "store", havingValue = "jpa", matchIfMissing = true)
 class JpaJournalTemplateRepositoryAdapter implements JournalTemplateRepository {
 
     private final JournalTemplateJpaRepository jpaRepository;

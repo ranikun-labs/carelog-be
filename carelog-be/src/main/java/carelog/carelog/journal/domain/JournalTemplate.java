@@ -8,6 +8,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.Type;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -52,6 +53,39 @@ public class JournalTemplate extends TenantBaseEntity {
             List<Map<String, Object>> fields
     ) {
         return new JournalTemplate(name, fields);
+    }
+
+    /**
+     * 저장소에 있던 값으로 템플릿을 다시 만든다(리플렉션 없이 도메인 팩토리로만 복원).
+     * createdAt이 null이면 아직 저장되지 않은 신규 객체로 본다. 어댑터는 이 기준으로 생성/갱신 경로를 고른다.
+     */
+    public static JournalTemplate restore(
+            UUID publicId,
+            UUID organizationId,
+            String name,
+            List<Map<String, Object>> fields,
+            JournalTemplateStatus status,
+            OffsetDateTime createdAt,
+            OffsetDateTime updatedAt,
+            String createdBy,
+            String updatedBy
+    ) {
+        JournalTemplate template = new JournalTemplate(publicId, name, fields, status);
+        template.assignOrganization(organizationId);
+        template.recordAudit(createdAt, updatedAt, createdBy, updatedBy);
+        return template;
+    }
+
+    /** 저장소 어댑터가 저장 성공 후 감사 값을 반영할 때 쓴다. */
+    public void recordAudit(OffsetDateTime createdAt, OffsetDateTime updatedAt, String createdBy, String updatedBy) {
+        super.recordAudit(createdAt, updatedAt, createdBy, updatedBy);
+    }
+
+    private JournalTemplate(UUID publicId, String name, List<Map<String, Object>> fields, JournalTemplateStatus status) {
+        this.publicId = publicId;
+        this.name = name;
+        this.fields = fields;
+        this.status = status;
     }
 
     public void deactivate() {

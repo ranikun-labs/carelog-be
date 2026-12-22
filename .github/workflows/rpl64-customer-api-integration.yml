@@ -124,6 +124,10 @@ jobs:
             --tests 'carelog.carelog.auth.app.adapter.LegacyTokenSessionAdapterTest' \
             --tests 'carelog.carelog.migration.RefreshTokenExpandMigrationTest' \
             --tests 'carelog.carelog.journal.*' \
+            --tests 'carelog.carelog.journal.infra.DynamoJournalTemplateRepositoryAdapterLocalIntegrationTest' \
+            --tests 'carelog.carelog.journal.infra.DynamoJournalTemplateRepositoryAdapterTest' \
+            --tests 'carelog.carelog.journal.infra.JournalTemplateDynamoMapperTest' \
+            --tests 'carelog.carelog.journal.infra.JournalTemplateStoreSelectionTest' \
             --no-daemon --stacktrace --console=plain
 
       - name: Verify RPL-465 permission tests executed and passed
@@ -151,6 +155,11 @@ jobs:
               "carelog.carelog.journal.infra.JpaJournalTemplateRepositoryAdapterIntegrationTest",
               "carelog.carelog.journal.infra.JpaJournalTemplateRepositoryAdapterTest",
               "carelog.carelog.journal.JournalBoundaryArchitectureTest",
+              # RPL-566: DynamoDB 어댑터(실제 엔진 계약·동시 생성), 단위 시험, 플래그 선택 규칙의 실행 증거
+              "carelog.carelog.journal.infra.DynamoJournalTemplateRepositoryAdapterLocalIntegrationTest",
+              "carelog.carelog.journal.infra.DynamoJournalTemplateRepositoryAdapterTest",
+              "carelog.carelog.journal.infra.JournalTemplateDynamoMapperTest",
+              "carelog.carelog.journal.infra.JournalTemplateStoreSelectionTest",
           ]
           failed = False
           for fqn in required:
