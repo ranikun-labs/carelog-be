@@ -47,26 +47,57 @@ class JournalTemplateStoreSelectionTest {
         });
     }
 
+    private static final String[] DYNAMO_SETTINGS = {
+            "carelog.journal-template.store=dynamodb",
+            "carelog.journal-template.dynamodb.table-name=carelog-journal-template-test",
+            "carelog.journal-template.dynamodb.region=ap-northeast-2",
+            "carelog.journal-template.dynamodb.endpoint=http://localhost:8000"
+    };
+
     @Test
     void 플래그가_dynamodb면_DynamoDB_어댑터만_뜬다() {
-        runner.withPropertyValues(
-                "carelog.journal-template.store=dynamodb",
-                "carelog.journal-template.dynamodb.table-name=carelog-journal-template-test",
-                "carelog.journal-template.dynamodb.region=ap-northeast-2",
-                "carelog.journal-template.dynamodb.endpoint=http://localhost:8000"
-        ).run(context -> {
-            assertThat(context).hasNotFailed();
-            assertThat(context).hasSingleBean(DynamoDbClient.class);
-            assertThat(context.getBean(JournalTemplateRepository.class)).isInstanceOf(DynamoJournalTemplateRepositoryAdapter.class);
-            assertThat(context).doesNotHaveBean(JpaJournalTemplateRepositoryAdapter.class);
-        });
+        runner.withPropertyValues(DYNAMO_SETTINGS)
+                .withPropertyValues("spring.profiles.active=test")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(DynamoDbClient.class);
+                    assertThat(context.getBean(JournalTemplateRepository.class)).isInstanceOf(DynamoJournalTemplateRepositoryAdapter.class);
+                    assertThat(context).doesNotHaveBean(JpaJournalTemplateRepositoryAdapter.class);
+                });
     }
 
     @Test
     void 플래그가_dynamodb인데_리전이_없으면_시작에서_실패한다() {
         runner.withPropertyValues(
                 "carelog.journal-template.store=dynamodb",
-                "carelog.journal-template.dynamodb.table-name=carelog-journal-template-test"
+                "carelog.journal-template.dynamodb.table-name=carelog-journal-template-test",
+                "spring.profiles.active=test"
         ).run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
+    void 허용_프로필_test와_대소문자가_다른_LOCAL은_시작된다() {
+        runner.withPropertyValues(DYNAMO_SETTINGS)
+                .withPropertyValues("spring.profiles.active=LOCAL")
+                .run(context -> assertThat(context).hasNotFailed());
+    }
+
+    @Test
+    void 프로필이_prod면_DynamoDB_저장소는_시작에서_실패한다() {
+        runner.withPropertyValues(DYNAMO_SETTINGS)
+                .withPropertyValues("spring.profiles.active=prod")
+                .run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
+    void 활성_프로필이_없으면_DynamoDB_저장소는_시작에서_실패한다() {
+        runner.withPropertyValues(DYNAMO_SETTINGS).run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
+    void 허용_프로필과_금지_프로필이_섞이면_시작에서_실패한다() {
+        runner.withPropertyValues(DYNAMO_SETTINGS)
+                .withPropertyValues("spring.profiles.active=test,prod")
+                .run(context -> assertThat(context).hasFailed());
     }
 }

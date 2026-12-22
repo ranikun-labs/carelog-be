@@ -68,7 +68,7 @@ final class JournalTemplateDynamoMapper {
                 publicId,
                 organizationId,
                 requiredString(item, "name"),
-                readFields(requiredString(item, "fields")),
+                readFields(publicId, requiredString(item, "fields")),
                 JournalTemplateStatus.valueOf(requiredString(item, "status")),
                 parseTime(optionalString(item, "createdAt")),
                 parseTime(optionalString(item, "updatedAt")),
@@ -85,11 +85,12 @@ final class JournalTemplateDynamoMapper {
         }
     }
 
-    private List<Map<String, Object>> readFields(String json) {
+    /** 손상 원인 예외는 체인에 붙이지 않는다(JSON 조각에 민감 값이 섞일 수 있다). publicId만 남긴다. */
+    private List<Map<String, Object>> readFields(UUID publicId, String json) {
         try {
             return objectMapper.readValue(json, FIELDS_TYPE);
         } catch (JsonProcessingException e) {
-            throw new IllegalStateException("저장된 템플릿 fields JSON이 손상되었다", e);
+            throw new IllegalStateException("저장된 템플릿 fields JSON이 손상되었다. publicId=" + publicId);
         }
     }
 

@@ -11,6 +11,7 @@ RPL-566. 첫 번째 집합체(JournalTemplate)를 DynamoDB로 옮길 수 있게 
 ## 운영 금지 (중요)
 
 - **어떤 환경에서도 `carelog.journal-template.store=dynamodb`로 켜면 안 된다.**
+- 코드가 막는 범위: 플래그가 `dynamodb`이면 활성 프로필이 전부 `local` 또는 `test`(대소문자 무시)일 때만 시작되고, 프로필이 없거나 하나라도 다르면 시작에 실패한다(허용 목록 방식).
 - 이유: `RelationJournal`이 아직 `JournalTemplate`을 JPA `@ManyToOne`과 DB 외래 키로 참조한다. 템플릿 행이 DynamoDB에만 있으면 일지 저장·조회가 깨진다.
 - 켜려면 별도 변경이 필요하다: 참조 방식 전환, 새 Flyway 마이그레이션, 데이터 이관. 이 변경은 Owner 승인 게이트다.
 

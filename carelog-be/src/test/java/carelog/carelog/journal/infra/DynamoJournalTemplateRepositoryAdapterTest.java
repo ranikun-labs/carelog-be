@@ -114,6 +114,22 @@ class DynamoJournalTemplateRepositoryAdapterTest {
     }
 
     @Test
+    void 조건_실패가_아닌_SDK_오류에도_감사_값을_되돌리고_원래_오류를_그대로_던진다() {
+        TenantContext.set(ORG);
+        software.amazon.awssdk.core.exception.SdkClientException network =
+                software.amazon.awssdk.core.exception.SdkClientException.create("연결 실패");
+        when(dynamo.putItem(any(PutItemRequest.class))).thenThrow(network);
+        JournalTemplate existing = JournalTemplate.restore(
+                UUID.randomUUID(), ORG, "기존", List.of(), JournalTemplateStatus.ACTIVE,
+                FIXED_NOW.minusDays(1), FIXED_NOW.minusDays(1), "SYSTEM", "SYSTEM");
+        existing.deactivate();
+
+        assertThatThrownBy(() -> adapter.save(existing)).isSameAs(network);
+        assertThat(existing.getUpdatedAt()).isEqualTo(FIXED_NOW.minusDays(1));
+        assertThat(existing.getUpdatedBy()).isEqualTo("SYSTEM");
+    }
+
+    @Test
     void 조건_실패면_거부하고_엔티티의_감사_값을_원래대로_되돌린다() {
         TenantContext.set(ORG);
         when(dynamo.putItem(any(PutItemRequest.class)))
