@@ -69,10 +69,8 @@ class CustomerEventConcurrencyIntegrationTest {
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
             Future<?> occur = executor.submit(() -> transactionTemplate.executeWithoutResult(status -> {
-                var event = customerEventRepository
-                        .findByOrganizationIdAndPublicIdForUpdate(organizationId, eventId)
-                        .orElseThrow();
-                event.occur(OffsetDateTime.parse("2026-08-20T10:30:00+09:00"));
+                customerEventRepository.update(organizationId, eventId, event ->
+                        event.occur(OffsetDateTime.parse("2026-08-20T10:30:00+09:00"))).orElseThrow();
                 lockAcquired.countDown();
                 await(releaseTransactionA);
             }));

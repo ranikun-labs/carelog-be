@@ -16,7 +16,6 @@ import carelog.carelog.user.domain.User;
 import carelog.carelog.user.domain.UserRepository;
 import carelog.carelog.user.domain.UserRole;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +24,7 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 @Service
 @RequiredArgsConstructor
@@ -121,15 +121,15 @@ public class CustomerEventServiceImpl implements CustomerEventService {
             if (customerId != null) {
                 findCustomer(organizationId, customerId);
                 events = customerEventRepository.findCustomerSchedule(
-                        organizationId, customerId, from, to, PageRequest.of(0, limit));
+                        organizationId, customerId, from, to, limit);
             } else {
                 events = customerEventRepository.findSchedule(
-                        organizationId, from, to, PageRequest.of(0, limit));
+                        organizationId, from, to, limit);
             }
         } else if (customerId != null) {
             findCustomer(organizationId, customerId);
             events = customerEventRepository.findCustomerHistory(
-                    organizationId, customerId, PageRequest.of(0, limit));
+                    organizationId, customerId, limit);
         } else {
             throw invalidEvent();
         }
@@ -141,40 +141,37 @@ public class CustomerEventServiceImpl implements CustomerEventService {
     @Transactional
     public CustomerEventResponse update(
             UUID organizationId, UUID eventId, CustomerEventUpdateRequest request) {
-        CustomerEvent event = findEventForUpdate(organizationId, eventId);
-        if (request == null) {
-            throw invalidEvent();
-        }
+        // 본문 검증은 대상 확인(404) 뒤에 한다. 콜백은 대상이 있을 때만 실행된다.
+        return updateEvent(organizationId, eventId, event -> {
+            if (request == null) {
+                throw invalidEvent();
+            }
 
-        if (request.descriptorPresent()) {
-            event.updateDescriptor(request.descriptor());
-        }
-        if (request.notePresent()) {
-            event.updateNote(request.note());
-        }
-        if (request.scheduledAtPresent()) {
-            event.reschedule(parseRequiredTime(request.scheduledAt()));
-        }
-        if (request.occurredAtPresent()) {
-            event.updateOccurredAt(parseRequiredTime(request.occurredAt()));
-        }
-        return CustomerEventResponse.from(event);
+            if (request.descriptorPresent()) {
+                event.updateDescriptor(request.descriptor());
+            }
+            if (request.notePresent()) {
+                event.updateNote(request.note());
+            }
+            if (request.scheduledAtPresent()) {
+                event.reschedule(parseRequiredTime(request.scheduledAt()));
+            }
+            if (request.occurredAtPresent()) {
+                event.updateOccurredAt(parseRequiredTime(request.occurredAt()));
+            }
+        });
     }
 
     @Override
     @Transactional
     public CustomerEventResponse occur(UUID organizationId, UUID eventId, OffsetDateTime occurredAt) {
-        CustomerEvent event = findEventForUpdate(organizationId, eventId);
-        event.occur(occurredAt);
-        return CustomerEventResponse.from(event);
+        return updateEvent(organizationId, eventId, event -> event.occur(occurredAt));
     }
 
     @Override
     @Transactional
     public CustomerEventResponse cancel(UUID organizationId, UUID eventId) {
-        CustomerEvent event = findEventForUpdate(organizationId, eventId);
-        event.cancel();
-        return CustomerEventResponse.from(event);
+        return updateEvent(organizationId, eventId, CustomerEvent::cancel);
     }
 
     private CustomerEvent findEvent(UUID organizationId, UUID eventId) {
@@ -185,11 +182,13 @@ public class CustomerEventServiceImpl implements CustomerEventService {
                 .orElseThrow(CustomerEventServiceImpl::eventNotFound);
     }
 
-    private CustomerEvent findEventForUpdate(UUID organizationId, UUID eventId) {
+    private CustomerEventResponse updateEvent(
+            UUID organizationId, UUID eventId, Consumer<CustomerEvent> change) {
         if (organizationId == null || eventId == null) {
             throw eventNotFound();
         }
-        return customerEventRepository.findByOrganizationIdAndPublicIdForUpdate(organizationId, eventId)
+        return customerEventRepository.update(organizationId, eventId, change)
+                .map(CustomerEventResponse::from)
                 .orElseThrow(CustomerEventServiceImpl::eventNotFound);
     }
 
