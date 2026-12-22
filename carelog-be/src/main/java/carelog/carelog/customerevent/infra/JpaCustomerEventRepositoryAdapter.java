@@ -5,6 +5,7 @@ import carelog.carelog.common.idempotency.IdempotentCreateExecutor;
 import carelog.carelog.customerevent.domain.CustomerEvent;
 import carelog.carelog.customerevent.domain.CustomerEventRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,7 +18,9 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /** JPA 기반 CustomerEventRepository 구현. 조직 조건은 모든 쿼리에 명시한다. */
+// 기본 저장소다. carelog.customer-event.store가 없거나 jpa면 활성, dynamodb면 비활성(DynamoDB 어댑터와 상호 배타).
 @Repository
+@ConditionalOnProperty(prefix = "carelog.customer-event", name = "store", havingValue = "jpa", matchIfMissing = true)
 @RequiredArgsConstructor
 class JpaCustomerEventRepositoryAdapter implements CustomerEventRepository {
 

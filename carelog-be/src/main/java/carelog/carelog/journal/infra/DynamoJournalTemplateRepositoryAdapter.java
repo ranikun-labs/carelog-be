@@ -5,6 +5,7 @@ import carelog.carelog.journal.domain.JournalTemplateRepository;
 import carelog.carelog.journal.domain.JournalTemplateStatus;
 import carelog.carelog.common.config.TenantContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.domain.AuditorAware;
@@ -64,7 +65,7 @@ class DynamoJournalTemplateRepositoryAdapter implements JournalTemplateRepositor
     private final JournalTemplateDynamoMapper mapper = new JournalTemplateDynamoMapper(new ObjectMapper());
 
     DynamoJournalTemplateRepositoryAdapter(
-            DynamoDbClient dynamoDb,
+            @Qualifier(JournalTemplateDynamoDbConfiguration.CLIENT_BEAN) DynamoDbClient dynamoDb,
             @Value("${carelog.journal-template.dynamodb.table-name}") String tableName,
             Clock clock,
             AuditorAware<String> auditorAware
