@@ -1,67 +1,42 @@
 package carelog.carelog.journal.domain;
 
-import carelog.carelog.common.web.exception.CustomException;
-import carelog.carelog.common.web.exception.ExceptionStatus;
 import carelog.carelog.relation.domain.Relation;
-import jakarta.persistence.LockModeType;
-import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Lock;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 
-public interface RelationJournalRepository extends JpaRepository<RelationJournal, Long> {
+/**
+ * 진료 일지 저장소 포트. 서비스가 실제로 쓰는 동작만 노출한다.
+ * Spring Data 타입과 잠금·flush 같은 JPA 개념은 노출하지 않는다.
+ * 일지는 지우지 않으므로 삭제 메서드가 없다.
+ * publicId·관계로 찾는 조회와 교체는 현재 조직의 일지만 대상으로 한다.
+ * 이전 개정본은 그렇게 조회한 일지에서만 이어서 찾는다.
+ */
+public interface RelationJournalRepository {
 
+    /** 새 일지를 저장한다. 기존 일지의 수정은 {@link #replaceActiveRevision}만 쓴다. */
+    RelationJournal save(RelationJournal journal);
+
+    /** 관계에 속한 해당 상태의 일지 전부. 순서는 보장하지 않는다. */
     List<RelationJournal> findAllByRelationAndStatus(Relation relation, JournalStatus status);
 
-    Optional<RelationJournal> findByPublicIdAndStatus(UUID publicId, JournalStatus status);
-
-    // 경로의 relation에 실제 소속된 일지만 조회한다(RPL-570: 남의 relation 소속 일지 접근 차단)
+    /** 관계에 실제로 속한 일지만 찾는다. 다른 관계의 일지면 빈 결과다(RPL-570). */
     Optional<RelationJournal> findByPublicIdAndRelationAndStatus(UUID publicId, Relation relation, JournalStatus status);
 
-    // 개정 직렬화용: 수정 대상 행을 SELECT ... FOR UPDATE로 잠가 같은 일지의 동시 수정을 한 줄로 세운다(RPL-571)
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select j from RelationJournal j where j.publicId = :publicId and j.relation = :relation")
-    Optional<RelationJournal> findByPublicIdAndRelationForUpdate(@Param("publicId") UUID publicId, @Param("relation") Relation relation);
-
-    // 이력 조회 - previousId 체인 추적용
-    Optional<RelationJournal> findById(Long id);
+    /** 바로 이전 개정본. 최초 일지이거나 이전 개정본이 없으면 빈 결과다. */
+    Optional<RelationJournal> findPreviousRevision(RelationJournal journal);
 
     /**
-     * Delete 차단
+     * ACTIVE 일지를 대체됨(SUPERSEDED)으로 바꾸고 새 개정본을 넣는다. 둘 다 반영되거나 둘 다 반영되지 않는다.
+     * 같은 일지를 동시에 교체하면 하나만 성공한다(RPL-571).
+     *
+     * @param revisionFactory 현재 일지를 받아 새 개정본을 만든다. 대상이 있고 ACTIVE일 때만 호출되며,
+     *                        예외를 던지면 아무것도 바뀌지 않는다. 받은 일지를 직접 바꾸지 않는다.
+     * @return 저장된 새 개정본. 관계에 속한 대상 일지가 없으면 빈 결과
+     * @throws carelog.carelog.common.web.exception.CustomException 이미 대체된 일지면 JOURNAL_REVISION_CONFLICT
      */
-    @Override
-    default void deleteAll() {
-        throw new CustomException(ExceptionStatus.JOURNAL_DELETE_NOT_ALLOWED);
-    }
-
-    @Override
-    default void deleteAll(Iterable<? extends RelationJournal> entities) {
-        throw new CustomException(ExceptionStatus.JOURNAL_DELETE_NOT_ALLOWED);
-    }
-
-    @Override
-    default void deleteAllById(Iterable<? extends Long> ids) {
-        throw new CustomException(ExceptionStatus.JOURNAL_DELETE_NOT_ALLOWED);
-    }
-
-    @Override
-    default void deleteAllInBatch() {
-        throw new CustomException(ExceptionStatus.JOURNAL_DELETE_NOT_ALLOWED);
-    }
-
-    @Override
-    default void deleteAllInBatch(Iterable<RelationJournal> entities) {
-        throw new CustomException(ExceptionStatus.JOURNAL_DELETE_NOT_ALLOWED);
-    }
-
-    @Override
-    default void deleteAllByIdInBatch(Iterable<Long> ids) {
-        throw new CustomException(ExceptionStatus.JOURNAL_DELETE_NOT_ALLOWED);
-    }
-
-
+    Optional<RelationJournal> replaceActiveRevision(
+            UUID publicId, Relation relation, UnaryOperator<RelationJournal> revisionFactory);
 }

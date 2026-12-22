@@ -62,20 +62,21 @@ public class JournalServiceImpl implements JournalService {
     public JournalResponse updateJournal(UUID relationPublicId, UUID journalPublicId, JournalCreateRequest request, UserPrincipal userDetails) {
         Relation relation = findRelationAndCheckOwnership(relationPublicId, userDetails);
 
-        // 행 잠금 후 상태를 확인해, 먼저 끝난 다른 수정이 있으면 ACTIVE가 둘이 되지 않고 409로 거절한다
-        RelationJournal existing = journalRepository.findByPublicIdAndRelationForUpdate(journalPublicId, relation)
+        // 템플릿 조회는 콜백 안에 둔다: 일지 없음(404) → 이미 대체됨(409) → 템플릿 없음(404) 순서를 유지한다
+        RelationJournal revision = journalRepository
+                .replaceActiveRevision(journalPublicId, relation, existing -> newRevision(existing, request, userDetails))
                 .orElseThrow(() -> new CustomException(ExceptionStatus.JOURNAL_NOT_FOUND));
-        if (existing.getStatus() != JournalStatus.ACTIVE) {
-            throw new CustomException(ExceptionStatus.JOURNAL_REVISION_CONFLICT);
-        }
 
+        JournalResponse response = JournalResponse.from(revision);
+        return response;
+    }
+
+    private RelationJournal newRevision(RelationJournal existing, JournalCreateRequest request, UserPrincipal userDetails) {
         JournalTemplate template = null;
         if (request.templatePublicId() != null) {
             template = templateRepository.findByPublicId(request.templatePublicId())
                     .orElseThrow(() -> new CustomException(ExceptionStatus.JOURNAL_TEMPLATE_NOT_FOUND));
         }
-
-        existing.supersede();
 
         RelationJournal revision = RelationJournal.createAsRevision(
                 existing.getRelation(), template,
@@ -84,9 +85,7 @@ public class JournalServiceImpl implements JournalService {
                 existing.getId()
         );
         revision.assignOrganization(userDetails.getOrganizationId());
-
-        JournalResponse response = JournalResponse.from(journalRepository.save(revision));
-        return response;
+        return revision;
     }
 
     @Override
@@ -124,9 +123,7 @@ public class JournalServiceImpl implements JournalService {
         RelationJournal current = latest;
         while (current != null) {
             history.add(current);
-            current = current.getPreviousId() != null
-                    ? journalRepository.findById(current.getPreviousId()).orElse(null)
-                    : null;
+            current = journalRepository.findPreviousRevision(current).orElse(null);
         }
 
         List<JournalResponse> responses = history.stream()
