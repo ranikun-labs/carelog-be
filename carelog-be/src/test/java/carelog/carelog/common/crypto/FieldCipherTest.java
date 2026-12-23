@@ -100,7 +100,8 @@ class FieldCipherTest {
         assertThat(Arrays.stream(FieldKind.values()).map(kind -> kind.owner().label() + "/" + kind.entity() + "/" + kind.field()))
                 .containsExactly("none/customer/name", "none/customer/memo",
                         "customer/customer-event/descriptor", "customer/customer-event/note",
-                        "relation/journal/title", "relation/journal/caseData", "relation/journal/privateData");
+                        "relation/journal/title", "relation/journal/caseData", "relation/journal/privateData",
+                        "none/manager/name", "none/manager/email", "none/manager/enrollmentReceipt");
     }
 
     @Test
@@ -126,7 +127,7 @@ class FieldCipherTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = FieldKind.class, names = "CUSTOMER_NAME|CUSTOMER_MEMO", mode = EnumSource.Mode.MATCH_NONE)
+    @EnumSource(value = FieldKind.class, names = "CUSTOMER_NAME|CUSTOMER_MEMO|MANAGER_.*", mode = EnumSource.Mode.MATCH_NONE)
     void 상위_항목만_바뀌어도_풀리지_않는다(FieldKind kind) {
         String ciphertext = cipher.encrypt(key, at(kind), PLAINTEXT);
         FieldLocation otherOwner = FieldLocation.ownedBy(ORGANIZATION, UUID.randomUUID(), ROW, kind);

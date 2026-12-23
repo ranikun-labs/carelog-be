@@ -1,4 +1,4 @@
-package carelog.carelog.user.app.projection;
+package carelog.carelog.user.infra;
 
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
@@ -17,11 +17,11 @@ class ProjectionConflictClassificationTest {
         assertThat(classify("23505", "users_public_id_key")).isFalse();
         assertThat(classify("23503", "users_email_key")).isFalse();
         assertThat(classify("23505", null)).isFalse();
-        assertThat(ExternalManagerProjectionService.isKnownDuplicate(new DataIntegrityViolationException("unknown"))).isFalse();
+        assertThat(JpaExternalManagerProjectionStore.isKnownDuplicate(new DataIntegrityViolationException("unknown"))).isFalse();
     }
 
     private boolean classify(String state, String constraint) {
         var violation = new ConstraintViolationException("database error", new SQLException("failure", state), constraint);
-        return ExternalManagerProjectionService.isKnownDuplicate(new DataIntegrityViolationException("write failed", violation));
+        return JpaExternalManagerProjectionStore.isKnownDuplicate(new DataIntegrityViolationException("write failed", violation));
     }
 }
