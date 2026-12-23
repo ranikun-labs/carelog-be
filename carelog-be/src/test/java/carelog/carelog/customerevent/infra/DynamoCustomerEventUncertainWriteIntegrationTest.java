@@ -5,10 +5,10 @@ import carelog.carelog.common.idempotency.IdempotencyFingerprint;
 import carelog.carelog.common.idempotency.IdempotencyKeyReusedException;
 import carelog.carelog.common.idempotency.IdempotencyOperation;
 import carelog.carelog.common.idempotency.IdempotencyScope;
+import carelog.carelog.customer.domain.CustomerRepository;
 import carelog.carelog.customerevent.domain.CustomerEvent;
 import carelog.carelog.customerevent.domain.CustomerEventStatus;
 import carelog.carelog.user.domain.User;
-import carelog.carelog.user.domain.UserRepository;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -62,7 +62,7 @@ class DynamoCustomerEventUncertainWriteIntegrationTest {
                 .httpClient(http)
                 .build();
         adapter = new DynamoCustomerEventRepositoryAdapter(
-                client, table.name, Clock.systemUTC(), new AuditorAwareImpl(), mock(UserRepository.class));
+                client, table.name, Clock.systemUTC(), new AuditorAwareImpl(), mock(CustomerRepository.class));
     }
 
     @AfterAll

@@ -3,14 +3,13 @@ package carelog.carelog.customer.app;
 import carelog.carelog.common.idempotency.IdempotencyFingerprint;
 import carelog.carelog.common.idempotency.IdempotencyOperation;
 import carelog.carelog.common.idempotency.IdempotencyScope;
-import carelog.carelog.common.idempotency.IdempotentCreateExecutor;
 import carelog.carelog.common.web.exception.CustomException;
 import carelog.carelog.common.web.exception.ExceptionStatus;
+import carelog.carelog.customer.domain.CustomerRepository;
 import carelog.carelog.customer.web.dto.CustomerCreateRequest;
 import carelog.carelog.customer.web.dto.CustomerResponse;
 import carelog.carelog.customer.web.dto.CustomerUpdateRequest;
 import carelog.carelog.user.domain.User;
-import carelog.carelog.user.domain.UserRepository;
 import carelog.carelog.user.domain.UserRole;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -25,14 +24,13 @@ import java.util.UUID;
 @Transactional(readOnly = true)
 public class CustomerServiceImpl implements CustomerService {
 
-    private final UserRepository userRepository;
-    private final IdempotentCreateExecutor idempotentCreateExecutor;
+    private final CustomerRepository customerRepository;
 
     /**
      * 고객 생성은 Idempotency-Key 범위 안에서 한 번만 실제 생성된다.
      * 검증 실패는 쓰기 전에 던져지므로 키가 남지 않는다.
      */
-    // 클래스 기본 readOnly 트랜잭션에 합류하면 INSERT가 거부된다. 쓰기 트랜잭션은 실행기가 직접 연다.
+    // 클래스 기본 readOnly 트랜잭션에 합류하면 INSERT가 거부된다. 확정은 저장소 포트가 책임진다.
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @Override
     public CustomerResponse create(CustomerCreateRequest request, IdempotencyScope scope) {
@@ -43,7 +41,7 @@ public class CustomerServiceImpl implements CustomerService {
         String fingerprint = IdempotencyFingerprint.calculate(
                 IdempotencyOperation.CUSTOMER_CREATE, request.displayName(), request.customerMemo());
 
-        return idempotentCreateExecutor.execute(
+        return customerRepository.create(
                 scope,
                 fingerprint,
                 () -> {
@@ -53,11 +51,10 @@ public class CustomerServiceImpl implements CustomerService {
                             .role(UserRole.CUSTOMER)
                             .build();
                     customer.assignOrganization(organizationId);
-                    User saved = userRepository.save(customer);
-                    return new IdempotentCreateExecutor.Created<>(
-                            saved.getPublicId(), CustomerResponse.from(saved));
-                },
-                publicId -> CustomerResponse.from(findCustomer(organizationId, publicId)));
+                    return customer;
+                })
+                .map(CustomerResponse::from)
+                .orElseThrow(CustomerServiceImpl::customerNotFound);
     }
 
     @Override
@@ -65,9 +62,8 @@ public class CustomerServiceImpl implements CustomerService {
         requireOrganizationId(organizationId);
 
         List<User> customers = name != null && !name.isBlank()
-                ? userRepository.findAllByOrganizationIdAndRoleAndNameContaining(
-                        organizationId, UserRole.CUSTOMER, name)
-                : userRepository.findAllByOrganizationIdAndRole(organizationId, UserRole.CUSTOMER);
+                ? customerRepository.findAllByOrganizationIdAndNameContaining(organizationId, name)
+                : customerRepository.findAllByOrganizationId(organizationId);
 
         return customers.stream().map(CustomerResponse::from).toList();
     }
@@ -80,27 +76,35 @@ public class CustomerServiceImpl implements CustomerService {
     @Override
     @Transactional
     public CustomerResponse update(UUID organizationId, UUID publicId, CustomerUpdateRequest request) {
-        User customer = findCustomer(organizationId, publicId);
-
-        if (request.displayName() != null) {
-            validateDisplayName(request.displayName());
-            customer.updateName(request.displayName());
-        }
-        if (request.customerMemo() != null) {
-            customer.updateCustomerMemo(request.customerMemo());
+        if (organizationId == null || publicId == null) {
+            throw customerNotFound();
         }
 
-        return CustomerResponse.from(customer);
+        // 본문 검증은 대상 확인(404) 뒤에 한다. 콜백은 대상이 있을 때만 실행된다.
+        return customerRepository.update(organizationId, publicId, customer -> {
+                    if (request.displayName() != null) {
+                        validateDisplayName(request.displayName());
+                        customer.updateName(request.displayName());
+                    }
+                    if (request.customerMemo() != null) {
+                        customer.updateCustomerMemo(request.customerMemo());
+                    }
+                })
+                .map(CustomerResponse::from)
+                .orElseThrow(CustomerServiceImpl::customerNotFound);
     }
 
     private User findCustomer(UUID organizationId, UUID publicId) {
         if (organizationId == null || publicId == null) {
-            throw new CustomException(ExceptionStatus.CUSTOMER_NOT_FOUND);
+            throw customerNotFound();
         }
 
-        return userRepository.findByOrganizationIdAndRoleAndPublicId(
-                        organizationId, UserRole.CUSTOMER, publicId)
-                .orElseThrow(() -> new CustomException(ExceptionStatus.CUSTOMER_NOT_FOUND));
+        return customerRepository.findByOrganizationIdAndPublicId(organizationId, publicId)
+                .orElseThrow(CustomerServiceImpl::customerNotFound);
+    }
+
+    private static CustomException customerNotFound() {
+        return new CustomException(ExceptionStatus.CUSTOMER_NOT_FOUND);
     }
 
     private void requireOrganizationId(UUID organizationId) {

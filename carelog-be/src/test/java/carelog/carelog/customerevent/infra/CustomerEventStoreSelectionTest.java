@@ -2,8 +2,8 @@ package carelog.carelog.customerevent.infra;
 
 import carelog.carelog.common.config.audit.AuditorAwareImpl;
 import carelog.carelog.common.idempotency.IdempotentCreateExecutor;
+import carelog.carelog.customer.domain.CustomerRepository;
 import carelog.carelog.customerevent.domain.CustomerEventRepository;
-import carelog.carelog.user.domain.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -35,7 +35,7 @@ class CustomerEventStoreSelectionTest {
                     RepositoryConsumer.class)
             .withBean(CustomerEventJpaRepository.class, () -> mock(CustomerEventJpaRepository.class))
             .withBean(IdempotentCreateExecutor.class, () -> mock(IdempotentCreateExecutor.class))
-            .withBean(UserRepository.class, () -> mock(UserRepository.class))
+            .withBean(CustomerRepository.class, () -> mock(CustomerRepository.class))
             .withBean(Clock.class, Clock::systemDefaultZone)
             .withBean("auditorAware", AuditorAware.class, AuditorAwareImpl::new);
 
