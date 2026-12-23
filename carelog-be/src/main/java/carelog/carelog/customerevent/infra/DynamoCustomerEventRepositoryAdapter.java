@@ -1,5 +1,6 @@
 package carelog.carelog.customerevent.infra;
 
+import carelog.carelog.common.crypto.KeyedFingerprint;
 import carelog.carelog.common.crypto.OrganizationKeys;
 import carelog.carelog.common.idempotency.IdempotencyKeyReusedException;
 import carelog.carelog.common.idempotency.IdempotencyScope;
@@ -45,7 +46,8 @@ import java.util.function.Supplier;
  *   <li>응답 유실: 쓰기마다 요청 토큰을 붙인다. SDK 재시도는 같은 토큰을 보내므로 이미 저장된 쓰기를 성공으로 돌려받는다
  *       (토큰 유효 시간 10분). 우리 코드의 재시도는 새 토큰을 쓴다. SDK 재시도까지 실패하면 결과를 알 수 없으므로
  *       성공·중복·충돌로 바꾸지 않고 SDK 오류를 그대로 던진다.</li>
- *   <li>제목과 메모는 조직 키로 암호화해 저장한다({@link CustomerEventItemCipher}). 조직 키 보관을 함께 켜야 시작한다.</li>
+ *   <li>제목과 메모는 조직 키로 암호화하고({@link CustomerEventItemCipher}), 요청 지문은 조직 키로 다시 해시해 저장한다.
+ *       조직 키 보관을 함께 켜야 시작한다.</li>
  *   <li>조회: 조직 파티션 안에서만 강한 일관성으로 읽는다. Scan은 쓰지 않는다.</li>
  * </ul>
  *
@@ -67,6 +69,7 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
     private final Clock clock;
     private final AuditorAware<String> auditorAware;
     private final UserRepository userRepository;
+    private final OrganizationKeys organizationKeys;
     private final CustomerEventItemCipher itemCipher;
 
     DynamoCustomerEventRepositoryAdapter(
@@ -82,6 +85,7 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
         this.clock = clock;
         this.auditorAware = auditorAware;
         this.userRepository = userRepository;
+        this.organizationKeys = organizationKeys;
         this.itemCipher = new CustomerEventItemCipher(organizationKeys);
     }
 
@@ -124,8 +128,10 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
         if (record.isEmpty()) {
             return Optional.empty();
         }
-        if (!requestFingerprint.equals(
-                CustomerEventDynamoMapper.required(record, CustomerEventDynamoMapper.REQUEST_FINGERPRINT))) {
+        String stored = CustomerEventDynamoMapper.required(record, CustomerEventDynamoMapper.REQUEST_FINGERPRINT);
+        if (!KeyedFingerprint.matches(
+                organizationKeys.byId(scope.organizationId(), KeyedFingerprint.keyIdOf(stored)),
+                requestFingerprint, stored)) {
             throw new IdempotencyKeyReusedException();
         }
         return Optional.of(UUID.fromString(
@@ -143,7 +149,10 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
         // 순서는 classifyCreate가 보는 취소 원인 위치와 같아야 한다: 0 = 멱등 기록, 1 = 일정
         return List.of(
                 putIfAbsent(CustomerEventDynamoMapper.idempotencyItem(
-                        scope, requestFingerprint, event.getPublicId(), now)),
+                        scope,
+                        KeyedFingerprint.calculate(
+                                organizationKeys.active(scope.organizationId()), requestFingerprint),
+                        event.getPublicId(), now)),
                 putIfAbsent(itemCipher.seal(CustomerEventDynamoMapper.toItem(event, 1))));
     }
 

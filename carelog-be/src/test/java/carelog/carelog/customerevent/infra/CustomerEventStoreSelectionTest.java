@@ -2,7 +2,7 @@ package carelog.carelog.customerevent.infra;
 
 import carelog.carelog.common.config.audit.AuditorAwareImpl;
 import carelog.carelog.common.crypto.OrganizationKeys;
-import carelog.carelog.common.crypto.TestOrganizationKeys;
+import carelog.carelog.common.crypto.InMemoryOrganizationKeys;
 import carelog.carelog.common.idempotency.IdempotentCreateExecutor;
 import carelog.carelog.customerevent.domain.CustomerEventRepository;
 import carelog.carelog.user.domain.UserRepository;
@@ -29,7 +29,7 @@ class CustomerEventStoreSelectionTest {
             "carelog.customer-event.dynamodb.endpoint=http://localhost:8000"
     };
 
-    private final ApplicationContextRunner runner = new ApplicationContextRunner()
+    private final ApplicationContextRunner withoutKeys = new ApplicationContextRunner()
             .withUserConfiguration(
                     JpaCustomerEventRepositoryAdapter.class,
                     DynamoCustomerEventRepositoryAdapter.class,
@@ -38,9 +38,11 @@ class CustomerEventStoreSelectionTest {
             .withBean(CustomerEventJpaRepository.class, () -> mock(CustomerEventJpaRepository.class))
             .withBean(IdempotentCreateExecutor.class, () -> mock(IdempotentCreateExecutor.class))
             .withBean(UserRepository.class, () -> mock(UserRepository.class))
-            .withBean(OrganizationKeys.class, TestOrganizationKeys::forAnyOrganization)
             .withBean(Clock.class, Clock::systemDefaultZone)
             .withBean("auditorAware", AuditorAware.class, AuditorAwareImpl::new);
+
+    private final ApplicationContextRunner runner = withoutKeys
+            .withBean(OrganizationKeys.class, () -> new InMemoryOrganizationKeys().open());
 
     /** 서비스처럼 저장소를 반드시 필요로 하는 빈. 저장소가 하나로 정해지지 않으면 시작이 실패한다. */
     static class RepositoryConsumer {
@@ -78,6 +80,12 @@ class CustomerEventStoreSelectionTest {
     void 그_밖의_프로필에서는_시작에서_실패한다(String profiles) {
         runner.withPropertyValues(DYNAMO_SETTINGS).withPropertyValues("spring.profiles.active=" + profiles)
                 .run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
+    void 조직_키_보관을_함께_켜지_않으면_시작에서_실패한다() {
+        withoutKeys.withPropertyValues(DYNAMO_SETTINGS).withPropertyValues("spring.profiles.active=test")
+                .run(context -> assertThat(context).getFailure().hasStackTraceContaining("OrganizationKeys"));
     }
 
     @Test
