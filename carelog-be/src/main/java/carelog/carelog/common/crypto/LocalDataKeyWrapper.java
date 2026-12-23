@@ -68,7 +68,7 @@ public final class LocalDataKeyWrapper implements DataKeyWrapper {
         return LengthPrefixed.join(CONTEXT, organizationId.toString(), keyId.value());
     }
 
-    private static void requireAllowedProfiles(String[] activeProfiles) {
+    static void requireAllowedProfiles(String[] activeProfiles) {
         boolean allAllowed = activeProfiles != null && activeProfiles.length > 0
                 && Arrays.stream(activeProfiles)
                 .allMatch(profile -> profile != null && ALLOWED_PROFILES.contains(profile.toLowerCase(Locale.ROOT)));
