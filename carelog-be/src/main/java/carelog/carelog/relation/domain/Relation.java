@@ -63,6 +63,26 @@ public class Relation extends TenantBaseEntity {
         return new Relation(manager, customer, RelationStatus.ACTIVE);
     }
 
+    /**
+     * 저장소에 있던 값으로 관계를 다시 만든다. JPA가 아닌 저장소 어댑터만 쓴다.
+     * 삭제된 관계는 복원 대상이 아니다. 응답에 고객 이름이 쓰이므로 customer에는 이름까지 채운 고객을 넘긴다.
+     */
+    public static Relation restore(
+            UUID publicId, UUID organizationId, User manager, User customer, RelationStatus status,
+            OffsetDateTime createdAt, OffsetDateTime updatedAt, String createdBy, String updatedBy) {
+        Relation relation = new Relation(manager, customer, status);
+        relation.publicId = publicId;
+        relation.assignOrganization(organizationId);
+        relation.recordAudit(createdAt, updatedAt, createdBy, updatedBy);
+        return relation;
+    }
+
+    /** JPA 감사 리스너가 없는 저장소 어댑터가 감사 값을 기록할 때 쓴다. */
+    @Override
+    public void recordAudit(OffsetDateTime createdAt, OffsetDateTime updatedAt, String createdBy, String updatedBy) {
+        super.recordAudit(createdAt, updatedAt, createdBy, updatedBy);
+    }
+
     public void updateStatus(RelationStatus status) {
         this.status = status;
     }

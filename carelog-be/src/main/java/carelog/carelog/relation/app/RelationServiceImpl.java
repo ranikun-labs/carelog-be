@@ -2,6 +2,7 @@ package carelog.carelog.relation.app;
 
 import carelog.carelog.auth.app.UserPrincipal;
 import carelog.carelog.common.web.exception.*;
+import carelog.carelog.customer.domain.CustomerRepository;
 import carelog.carelog.relation.domain.*;
 import carelog.carelog.relation.web.dto.*;
 import carelog.carelog.user.domain.*;
@@ -18,6 +19,7 @@ public class RelationServiceImpl implements RelationService {
 
     private final RelationRepository relationRepository;
     private final UserRepository userRepository;
+    private final CustomerRepository customerRepository;
 
     private User findUserById(Long userId) {
         return userRepository.findById(userId)
@@ -46,8 +48,8 @@ public class RelationServiceImpl implements RelationService {
     @Transactional
     public RelationResponse createRelation(UUID customerPublicId, UserPrincipal userDetails) {
         User manager = resolveManager(userDetails);
-        User customer = userRepository.findByOrganizationIdAndRoleAndPublicId(
-                        userDetails.getOrganizationId(), UserRole.CUSTOMER, customerPublicId)
+        User customer = customerRepository.findByOrganizationIdAndPublicId(
+                        userDetails.getOrganizationId(), customerPublicId)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
 
         if (manager.getRole() != UserRole.MANAGER || customer.getRole() != UserRole.CUSTOMER) {
@@ -86,7 +88,10 @@ public class RelationServiceImpl implements RelationService {
 
         User manager = userRepository.findByPublicId(managerPublicId)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
-        User customer = userRepository.findByPublicId(customerPublicId)
+        // 고객이 아닌 사용자 ID가 오면 "관계 없음"으로 답하던 기존 응답을 지키려고 users도 확인한다.
+        User customer = customerRepository.findByOrganizationIdAndPublicId(
+                        userDetails.getOrganizationId(), customerPublicId)
+                .or(() -> userRepository.findByPublicId(customerPublicId))
                 .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
         Relation relation = relationRepository.findByManagerAndCustomer(manager, customer)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.RELATION_NOT_FOUND));
@@ -110,8 +115,8 @@ public class RelationServiceImpl implements RelationService {
     public List<RelationResponse> findAllRelationsByCustomer(UUID customerPublicId, UserPrincipal userDetails) {
         requireManager(userDetails);
         User manager = resolveManager(userDetails);
-        User customer = userRepository.findByOrganizationIdAndRoleAndPublicId(
-                        userDetails.getOrganizationId(), UserRole.CUSTOMER, customerPublicId)
+        User customer = customerRepository.findByOrganizationIdAndPublicId(
+                        userDetails.getOrganizationId(), customerPublicId)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
 
         return relationRepository.findByManagerAndCustomer(manager, customer).stream()

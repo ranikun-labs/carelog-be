@@ -5,6 +5,7 @@ import carelog.carelog.common.idempotency.IdempotencyOperation;
 import carelog.carelog.common.idempotency.IdempotencyScope;
 import carelog.carelog.common.web.exception.CustomException;
 import carelog.carelog.common.web.exception.ExceptionStatus;
+import carelog.carelog.customer.domain.CustomerRepository;
 import carelog.carelog.customerevent.domain.CustomerEvent;
 import carelog.carelog.customerevent.domain.CustomerEventRepository;
 import carelog.carelog.customerevent.domain.CustomerEventStatus;
@@ -12,8 +13,6 @@ import carelog.carelog.customerevent.web.dto.CustomerEventCreateRequest;
 import carelog.carelog.customerevent.web.dto.CustomerEventResponse;
 import carelog.carelog.customerevent.web.dto.CustomerEventUpdateRequest;
 import carelog.carelog.user.domain.User;
-import carelog.carelog.user.domain.UserRepository;
-import carelog.carelog.user.domain.UserRole;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -34,7 +33,7 @@ public class CustomerEventServiceImpl implements CustomerEventService {
     public static final int MAX_LIMIT = 100;
 
     private final CustomerEventRepository customerEventRepository;
-    private final UserRepository userRepository;
+    private final CustomerRepository customerRepository;
 
     /**
      * 고객 이벤트 생성은 Idempotency-Key 범위 안에서 한 번만 실제 생성된다.
@@ -190,8 +189,7 @@ public class CustomerEventServiceImpl implements CustomerEventService {
     }
 
     private User findCustomer(UUID organizationId, UUID customerId) {
-        return userRepository.findByOrganizationIdAndRoleAndPublicId(
-                        organizationId, UserRole.CUSTOMER, customerId)
+        return customerRepository.findByOrganizationIdAndPublicId(organizationId, customerId)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.CUSTOMER_NOT_FOUND));
     }
 

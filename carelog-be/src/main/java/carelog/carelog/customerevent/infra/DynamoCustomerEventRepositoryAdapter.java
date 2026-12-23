@@ -2,10 +2,9 @@ package carelog.carelog.customerevent.infra;
 
 import carelog.carelog.common.idempotency.IdempotencyKeyReusedException;
 import carelog.carelog.common.idempotency.IdempotencyScope;
+import carelog.carelog.customer.domain.CustomerRepository;
 import carelog.carelog.customerevent.domain.CustomerEvent;
 import carelog.carelog.customerevent.domain.CustomerEventRepository;
-import carelog.carelog.user.domain.UserRepository;
-import carelog.carelog.user.domain.UserRole;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -64,20 +63,20 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
     private final String tableName;
     private final Clock clock;
     private final AuditorAware<String> auditorAware;
-    private final UserRepository userRepository;
+    private final CustomerRepository customerRepository;
 
     DynamoCustomerEventRepositoryAdapter(
             @Qualifier(CustomerEventDynamoDbConfiguration.CLIENT_BEAN) DynamoDbClient dynamoDb,
             @Value("${carelog.customer-event.dynamodb.table-name}") String tableName,
             Clock clock,
             AuditorAware<String> auditorAware,
-            UserRepository userRepository
+            CustomerRepository customerRepository
     ) {
         this.dynamoDb = dynamoDb;
         this.tableName = tableName;
         this.clock = clock;
         this.auditorAware = auditorAware;
-        this.userRepository = userRepository;
+        this.customerRepository = customerRepository;
     }
 
     @Override
@@ -266,10 +265,9 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
                 .scanIndexForward(false), limit);
     }
 
-    /** 고객은 아직 PostgreSQL에 있다. 삭제된 고객의 목록은 비어야 하므로 고객이 살아 있는지 먼저 확인한다. */
+    /** 고객은 고객 저장소 포트가 소유한다. 삭제된 고객의 목록은 비어야 하므로 고객이 살아 있는지 먼저 확인한다. */
     private boolean customerExists(UUID organizationId, UUID customerPublicId) {
-        return userRepository.findByOrganizationIdAndRoleAndPublicId(
-                organizationId, UserRole.CUSTOMER, customerPublicId).isPresent();
+        return customerRepository.findByOrganizationIdAndPublicId(organizationId, customerPublicId).isPresent();
     }
 
     /** 정렬 키가 "시각#식별자"라서, 식별자 없는 to는 그 시각의 모든 일정보다 앞이다. BETWEEN이어도 to는 제외된다. */
