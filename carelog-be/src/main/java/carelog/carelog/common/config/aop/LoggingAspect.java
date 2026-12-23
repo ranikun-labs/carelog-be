@@ -110,12 +110,16 @@ public class LoggingAspect {
      * 이 패키지의 {@code InternalServiceCredentialVerifier}/{@code InternalServiceForbiddenHandler}
      * 등은 immutable/final 형태를 유지해야 하는 보안 경계 컴포넌트이므로, 개별 클래스마다 final을
      * 해제하는 대신 패키지 단위로 이 광범위한 pointcut의 CGLIB 대상에서 제외한다.
+     *
+     * <p>RPL-606: 조직 키를 다루는 {@code carelog.carelog.common.crypto} 패키지도 같은 이유로 제외한다.
+     * 이 패키지의 실패는 {@code OrganizationKeys}가 이유와 함께 직접 기록한다.
      */
     @AfterThrowing(
             pointcut = "execution(* carelog.carelog..*(..))"
                     + " && !within(*..*Filter)"
                     + " && !@within(org.springframework.boot.context.properties.ConfigurationProperties)"
-                    + " && !within(carelog.carelog.auth.web.internal..*)",
+                    + " && !within(carelog.carelog.auth.web.internal..*)"
+                    + " && !within(carelog.carelog.common.crypto..*)",
             throwing = "ex")
     public void logException(JoinPoint joinPoint, Exception ex) {
         String className = getSimpleClassName(joinPoint);
