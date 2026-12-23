@@ -7,6 +7,7 @@ import carelog.carelog.user.domain.User;
 import carelog.carelog.user.domain.UserRepository;
 import carelog.carelog.user.domain.UserRole;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,7 +18,9 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /** JPA 기반 CustomerRepository 구현. 조직과 CUSTOMER 역할 조건은 모든 쿼리에 명시한다. */
+// 기본 저장소다. DynamoDB 어댑터와 동시에 뜨지 않는다.
 @Repository
+@ConditionalOnProperty(prefix = "carelog.customer", name = "store", havingValue = "jpa", matchIfMissing = true)
 @RequiredArgsConstructor
 class JpaCustomerRepositoryAdapter implements CustomerRepository {
 
