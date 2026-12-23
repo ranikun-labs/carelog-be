@@ -2,6 +2,7 @@ package carelog.carelog.customerevent.infra;
 
 import carelog.carelog.CarelogApplication;
 import carelog.carelog.PostgreSqlTestContainerConfiguration;
+import carelog.carelog.common.crypto.OrganizationKeys;
 import carelog.carelog.user.domain.User;
 import carelog.carelog.user.domain.UserRepository;
 import carelog.carelog.user.domain.UserRole;
@@ -20,7 +21,14 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import software.amazon.awssdk.services.dynamodb.model.AttributeDefinition;
+import software.amazon.awssdk.services.dynamodb.model.BillingMode;
+import software.amazon.awssdk.services.dynamodb.model.KeySchemaElement;
+import software.amazon.awssdk.services.dynamodb.model.KeyType;
+import software.amazon.awssdk.services.dynamodb.model.ScalarAttributeType;
 
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,11 +51,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class CustomerEventDynamoStoreApiIntegrationTest {
 
     private static final LocalCustomerEventTable TABLE = new LocalCustomerEventTable();
+    private static final String KEY_TABLE = "carelog-organization-key-it";
     private static final UUID MANAGER_ACCOUNT = UUID.randomUUID();
 
     @Autowired private MockMvc mockMvc;
     @Autowired private UserRepository userRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private OrganizationKeys organizationKeys;
 
     @DynamicPropertySource
     static void dynamoDbStore(DynamicPropertyRegistry registry) {
@@ -58,6 +68,25 @@ class CustomerEventDynamoStoreApiIntegrationTest {
         registry.add("carelog.customer-event.dynamodb.table-name", () -> TABLE.name);
         registry.add("carelog.customer-event.dynamodb.region", () -> "us-east-1");
         registry.add("carelog.customer-event.dynamodb.endpoint", TABLE::endpoint);
+        createKeyTable();
+        registry.add("carelog.organization-key.store", () -> "dynamodb");
+        registry.add("carelog.organization-key.dynamodb.table-name", () -> KEY_TABLE);
+        registry.add("carelog.organization-key.dynamodb.region", () -> "us-east-1");
+        registry.add("carelog.organization-key.dynamodb.endpoint", TABLE::endpoint);
+        byte[] wrappingKey = new byte[32];
+        new SecureRandom().nextBytes(wrappingKey);
+        registry.add("carelog.organization-key.local.wrapping-key",
+                () -> Base64.getEncoder().encodeToString(wrappingKey));
+    }
+
+    private static void createKeyTable() {
+        TABLE.client.createTable(request -> request.tableName(KEY_TABLE).billingMode(BillingMode.PAY_PER_REQUEST)
+                .attributeDefinitions(
+                        AttributeDefinition.builder().attributeName("pk").attributeType(ScalarAttributeType.S).build(),
+                        AttributeDefinition.builder().attributeName("sk").attributeType(ScalarAttributeType.S).build())
+                .keySchema(
+                        KeySchemaElement.builder().attributeName("pk").keyType(KeyType.HASH).build(),
+                        KeySchemaElement.builder().attributeName("sk").keyType(KeyType.RANGE).build()));
     }
 
     @AfterAll
@@ -70,6 +99,7 @@ class CustomerEventDynamoStoreApiIntegrationTest {
     @Test
     void 일정_API가_DynamoDB_저장소에서도_같은_계약을_지킨다() throws Exception {
         UUID org = UUID.randomUUID();
+        organizationKeys.createFirst(org);
         UUID customerId = saveCustomer(org);
         String body = """
                 {"customerId": "%s", "status": "PLANNED", "scheduledAt": "2026-08-20T10:00:00+09:00",
