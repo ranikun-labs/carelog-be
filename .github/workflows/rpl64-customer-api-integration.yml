@@ -185,6 +185,7 @@ jobs:
               "carelog.carelog.common.crypto.KeyedFingerprintTest",
               "carelog.carelog.common.crypto.OrganizationKeysTest",
               "carelog.carelog.common.dynamodb.DynamoStoreGroupTest",
+              "carelog.carelog.common.dynamodb.StorageModeGuardTest",
               "carelog.carelog.common.config.audit.AuditorAwareImplTest",
               "carelog.carelog.idempotency.IdempotentCreateIntegrationTest",
               "carelog.carelog.common.idempotency.IdempotencyFingerprintTest",
