@@ -27,8 +27,12 @@ ECS 배포는 그대로 두고, 같은 Spring 앱을 AWS Lambda(API Gateway 프�
 - `GATEWAY_INTERNAL_SECRET`(비밀): 게이트웨이 헤더 검증. lambda 프로필이 `gateway.internal-secret`으로 연결한다. 이 값은 `APP_PROTECTED_VALUE_REFS`로 주입해도 된다.
 - `CARELOG_CORS_ALLOWED_ORIGINS`: 운영 허용 출처 목록(ECS와 같은 값)
 
-기본값이 있어 선택인 항목: `CARELOG_RDS_CA_PATH`(기본 /var/task/rds-ca.pem), `DB_POOL_MAX_SIZE`(기본 2), `VALKEY_TLS_ENABLED`(기본 true), `VALKEY_TIMEOUT`, `VALKEY_CONNECT_TIMEOUT`.
-DB 연결의 `sslmode`는 `verify-full`로 고정이다. 환경 변수로 끌 수 없다.
+기본값이 있어 선택인 항목: `DB_POOL_MAX_SIZE`(기본 2), `VALKEY_TLS_ENABLED`(기본 true), `VALKEY_TIMEOUT`, `VALKEY_CONNECT_TIMEOUT`.
+DB 연결 TLS는 고정이다: 주소에 `sslmode=verify-full`, `sslrootcert=/var/task/rds-ca.pem`을 기동 때 확정한다. CA 경로는 환경 변수로 바꿀 수 없다.
+- 주소에 다른 `sslmode`, 다른 `sslrootcert`, `ssl*`·`socketFactory` 옵션, 같은 옵션 중복이 있으면 기동을 멈춘다.
+- `spring.datasource.hikari.*`의 주소·드라이버·비밀·`data-source-properties`의 ssl/소켓 항목은 어느 소스(환경 변수, 시스템 속성, JSON, 비밀 참조)에서도 덮어쓸 수 없다.
+- 필수 비밀 3개(`spring.datasource.password`, `jwt.secret-key`, `gateway.internal-secret`)는 `APP_PROTECTED_VALUE_REFS` 참조로만 받는다. 같은 이름의 평문 환경 변수가 있으면 기동을 멈춘다.
+- 만들어진 DataSource의 실제 주소와 연결 속성을 한 번 더 검사한다.
 
 ### 비밀 주입 계약 (`APP_PROTECTED_VALUE_REFS`, RPL-638)
 - 형식: JSON 객체. 키는 Spring 속성 이름, 값은 `<Secret ARN>` 또는 `<Secret ARN>#<JSON 키>`(비밀이 JSON 문서이고 그중 한 키만 쓸 때).
@@ -47,7 +51,8 @@ DB 연결의 `sslmode`는 `verify-full`로 고정이다. 환경 변수로 끌 �
 ## Lambda 제약에 맞춘 설정
 - Flyway: 기동 때 실행하지 않는다(`spring.flyway.enabled=false`). 스키마는 ECS 배포의 migration 단계가 먼저 적용한다.
 - DB 연결 풀: 실행 환경당 `maximum-pool-size`는 `DB_POOL_MAX_SIZE`(기본 2), `minimum-idle=0`, `idle-timeout=60000`(ms, 명시).
-- TLS: `sslmode=verify-full`, `sslrootcert=/var/task/rds-ca.pem`(zip 루트 `rds-ca.pem` = `docker/rds-ca/ap-northeast-2-bundle.pem`, prod의 `/run/rds-ca.pem`과 같은 파일). 시험 DB 컨테이너만 시험 전용 시스템 속성 `spring.datasource.hikari.data-source-properties.sslmode=disable`로 끈다.
+- TLS: 주소에 `sslmode=verify-full`, `sslrootcert=/var/task/rds-ca.pem`을 확정한다(zip 루트 `rds-ca.pem` = `docker/rds-ca/ap-northeast-2-bundle.pem`, prod의 `/run/rds-ca.pem`과 같은 파일).
+- 시험 DB 컨테이너는 TLS가 없어 계약 시험의 기동 연결이 실패한다. TLS를 켠 시험 DB가 준비되기 전까지 이 시험은 CI에서 실패할 것으로 본다(알려진 한계).
   - 이유: 실행 환경은 요청을 하나씩 처리한다. 풀 2개면 트랜잭션 1개와 여유 1개가 있다. 유휴 환경이 연결을 잡고 있지 않게 min 0으로 둔다.
   - 상한: 전체 연결 수는 동시 실행 환경 수 × DB_POOL_MAX_SIZE다. Aurora `max_connections`를 넘지 않도록 예약 동시성으로 제한해야 한다.
 - 관리 포트: 따로 두지 않는다. Lambda 리스너는 하나다. health는 인증 체인 뒤에 있고 상태 확인 전용 예외는 없다.

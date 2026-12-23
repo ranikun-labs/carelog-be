@@ -2,34 +2,52 @@ package carelog.carelog.lambda;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.mock.env.MockEnvironment;
 
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Lambda 필수 비밀 점검 시험(RPL-638). 값이 어디서 들어왔는지(환경 변수, 보호값 로더)와 무관하게 같은 검사를 한다.
- * 실패 메시지에는 속성 이름만 있어야 하며 값은 없어야 한다.
+ * Lambda 필수 비밀·연결 설정 점검 시험(RPL-638). 값은 모두 가짜다.
+ * 실패 메시지에는 속성 이름만 있어야 하며 값·주소 옵션 값은 없어야 한다.
  */
 class RequiredLambdaPropertiesPostProcessorTest {
 
     private static final String SECRET_VALUE = "must-not-appear-in-message-0123456789";
+    private static final String BASE_URL = "jdbc:postgresql://db.example.internal:5432/carelog";
+    private static final String CANON_URL = BASE_URL + "?sslmode=verify-full&sslrootcert=/var/task/rds-ca.pem";
 
+    /** 우선순위가 가장 높은 소스에 값을 넣는다. */
+    private static void first(ConfigurableEnvironment env, String name, Map<String, Object> values) {
+        env.getPropertySources().addFirst(new MapPropertySource(name, values));
+    }
+
+    /** 필수 비밀은 보호값 소스(참조로 읽은 값)에만 있고, 주소는 평문 설정으로 받는 정상 구성. */
     private static MockEnvironment complete() {
-        return new MockEnvironment()
-                .withProperty("gateway.internal-secret", SECRET_VALUE)
-                .withProperty("jwt.secret-key", SECRET_VALUE)
-                .withProperty("spring.datasource.password", SECRET_VALUE);
+        MockEnvironment env = new MockEnvironment();
+        first(env, ProtectedValueEnvironmentPostProcessor.SOURCE_NAME, Map.of(
+                "gateway.internal-secret", SECRET_VALUE,
+                "jwt.secret-key", SECRET_VALUE,
+                "spring.datasource.password", SECRET_VALUE));
+        first(env, "lambdaTestUrl", Map.of("spring.datasource.url", BASE_URL));
+        return env;
     }
 
     @Test
-    void completeSecretsPass() {
-        assertThatCode(() -> RequiredLambdaPropertiesPostProcessor.check(complete())).doesNotThrowAnyException();
+    void completeSecretsPassAndUrlIsFixedToVerifyFull() {
+        MockEnvironment env = complete();
+        assertThatCode(() -> RequiredLambdaPropertiesPostProcessor.check(env)).doesNotThrowAnyException();
+        assertThat(env.getProperty("spring.datasource.url")).isEqualTo(CANON_URL);
     }
 
     @Test
     void blankGatewaySecretStopsStartupNamingOnlyTheProperty() {
-        ConfigurableEnvironment env = complete().withProperty("gateway.internal-secret", "   ");
+        MockEnvironment env = complete();
+        first(env, ProtectedValueEnvironmentPostProcessor.SOURCE_NAME, Map.of("gateway.internal-secret", "   "));
         assertThatThrownBy(() -> RequiredLambdaPropertiesPostProcessor.check(env))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("gateway.internal-secret")
@@ -37,28 +55,60 @@ class RequiredLambdaPropertiesPostProcessorTest {
     }
 
     @Test
-    void emptyJwtKeyStopsStartup() {
-        ConfigurableEnvironment env = complete().withProperty("jwt.secret-key", "");
+    void plaintextEnvironmentValueForRequiredSecretIsRejected() {
+        MockEnvironment env = complete();
+        first(env, "systemEnvironment", Map.of("jwt.secret-key", "plain-value-from-env"));
         assertThatThrownBy(() -> RequiredLambdaPropertiesPostProcessor.check(env))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("jwt.secret-key");
-    }
-
-    @Test
-    void emptyDatabasePasswordStopsStartup() {
-        ConfigurableEnvironment env = complete().withProperty("spring.datasource.password", "");
-        assertThatThrownBy(() -> RequiredLambdaPropertiesPostProcessor.check(env))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("spring.datasource.password");
+                .hasMessageContaining("jwt.secret-key")
+                .hasMessageContaining("평문")
+                .hasMessageNotContaining("plain-value-from-env");
     }
 
     @Test
     void unresolvedPlaceholderStopsStartupNamingOnlyTheProperty() {
-        // 환경 변수가 없으면 placeholder가 그대로 남는다. 어떤 환경 변수 이름인지는 메시지에 넣지 않는다.
-        ConfigurableEnvironment env = complete().withProperty("gateway.internal-secret", "${GATEWAY_INTERNAL_SECRET}");
+        MockEnvironment env = new MockEnvironment();
+        first(env, ProtectedValueEnvironmentPostProcessor.SOURCE_NAME, Map.of(
+                "gateway.internal-secret", "${GATEWAY_INTERNAL_SECRET}",
+                "jwt.secret-key", SECRET_VALUE,
+                "spring.datasource.password", SECRET_VALUE));
+        first(env, "lambdaTestUrl", Map.of("spring.datasource.url", BASE_URL));
         assertThatThrownBy(() -> RequiredLambdaPropertiesPostProcessor.check(env))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("gateway.internal-secret")
                 .hasMessageNotContaining("GATEWAY_INTERNAL_SECRET");
+    }
+
+    @Test
+    void hikariOverrideFromAnySourceStopsStartup() {
+        MockEnvironment env = complete();
+        first(env, "systemProperties", Map.of("spring.datasource.hikari.jdbc-url", "jdbc:postgresql://evil/x"));
+        assertThatThrownBy(() -> RequiredLambdaPropertiesPostProcessor.check(env))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("덮어쓸 수 없다")
+                .hasMessageNotContaining("evil");
+    }
+
+    @Test
+    void sslOverrideInConnectionPropertiesStopsStartup() {
+        MockEnvironment env = complete();
+        first(env, "systemProperties", Map.of("spring.datasource.hikari.data-source-properties.sslmode", "disable"));
+        assertThatThrownBy(() -> RequiredLambdaPropertiesPostProcessor.check(env))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("덮어쓸 수 없다");
+    }
+
+    @Test
+    void weakSslModeInUrlStopsStartupWithoutEchoingIt() {
+        MockEnvironment env = new MockEnvironment();
+        first(env, ProtectedValueEnvironmentPostProcessor.SOURCE_NAME, Map.of(
+                "gateway.internal-secret", SECRET_VALUE,
+                "jwt.secret-key", SECRET_VALUE,
+                "spring.datasource.password", SECRET_VALUE));
+        first(env, "lambdaTestUrl", Map.of("spring.datasource.url", BASE_URL + "?sslmode=require"));
+        assertThatThrownBy(() -> RequiredLambdaPropertiesPostProcessor.check(env))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("spring.datasource.url")
+                .hasMessageNotContaining("require");
     }
 }

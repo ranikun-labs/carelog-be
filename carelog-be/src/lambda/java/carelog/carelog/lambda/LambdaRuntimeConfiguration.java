@@ -1,5 +1,8 @@
 package carelog.carelog.lambda;
 
+import com.zaxxer.hikari.HikariDataSource;
+import org.springframework.beans.BeansException;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -15,6 +18,23 @@ import org.springframework.core.Ordered;
 @Configuration(proxyBeanMethods = false)
 @Profile(StreamLambdaHandler.LAMBDA_PROFILE)
 public class LambdaRuntimeConfiguration {
+
+    /**
+     * 만들어진 DataSource(HikariDataSource)의 실제 주소와 연결 속성을 검사한다(RPL-638, 검수 MAJOR).
+     * 환경 설정 검사를 빠져나간 길이 있어도 연결 객체 단계에서 기동이 멈춘다. static이라 다른 빈보다 먼저 등록된다.
+     */
+    @Bean
+    static BeanPostProcessor lambdaDataSourceVerifier() {
+        return new BeanPostProcessor() {
+            @Override
+            public Object postProcessAfterInitialization(Object bean, String beanName) throws BeansException {
+                if (bean instanceof HikariDataSource hikari) {
+                    DatasourceGuard.verifyBuilt(hikari.getJdbcUrl(), hikari.getDataSourceProperties());
+                }
+                return bean;
+            }
+        };
+    }
 
     @Bean
     FilterRegistrationBean<LambdaInternalPathGuard> lambdaInternalPathGuardRegistration() {
