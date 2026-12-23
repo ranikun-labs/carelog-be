@@ -1,0 +1,52 @@
+# Carelog Lambda 실행 산출물 (RPL-638)
+
+## 한 줄 요약
+ECS 배포는 그대로 두고, 같은 Spring 앱을 AWS Lambda(API Gateway 프록시 이벤트)에서도 실행할 수 있는 zip을 만든다. 아직 실제 Lambda에 배포하거나 트래픽을 옮기지 않았다.
+
+## 무엇이 바뀌었나
+- `lambda` source set: Lambda 진입점(`StreamLambdaHandler`)과 Lambda 전용 구성만 있다. ECS 이미지(bootJar)에는 들어가지 않는다.
+- `lambdaZip`: 클래스·리소스는 zip 루트, 의존성 jar는 `lib/`. RDS CA 번들을 `rds-ca.pem`으로 함께 넣는다.
+- `lambda` 프로필(`application-lambda.yml`): ECS의 `prod`와 같은 API·CORS·문서 노출 설정을 쓰되, Lambda 제약만 바꾼다.
+- 내부 경로 가드(`LambdaInternalPathGuard`): `/internal/**`을 원격 주소와 무관하게 403으로 막는다.
+- 핸들러 핵심 값: `carelog.carelog.lambda.StreamLambdaHandler::handleRequest`
+
+## 실행 방법 (로컬)
+```
+./gradlew :carelog-be:lambdaZip            # 배포 zip 만들기: carelog-be/build/distributions/carelog-lambda.zip
+./gradlew :carelog-be:lambdaTestTask       # Lambda 계약 시험 (PostgreSQL 시험은 Docker 필요)
+./gradlew :carelog-be:lambdaTestTask --tests 'carelog.carelog.lambda.LambdaInternalPathGuardTest'   # Docker 없이 가능한 경로 가드 시험
+```
+로컬 JDK는 17이며, 한글 파일명 시험 때문에 `LC_ALL=C.UTF-8`이 필요할 수 있다.
+
+## 안 바뀐 것
+- 기존 `test`, `check`, `bootJar`, Dockerfile, `dev-release.yml`(배포)의 동작.
+- API 응답, 인증(GatewayHeaderAuthFilter)과 조직 경계(TenantFilter, TenantContext), 암호화, 적용된 Flyway 파일.
+- 저장소 7개의 기본값은 `jpa`다. DynamoDB 전환과는 무관하다.
+
+## Lambda 제약에 맞춘 설정
+- Flyway: 기동 때 실행하지 않는다(`spring.flyway.enabled=false`). 스키마는 ECS 배포의 migration 단계가 먼저 적용한다.
+- DB 연결 풀: 실행 환경당 `maximum-pool-size=2`, `minimum-idle=0`.
+  - 이유: 실행 환경은 요청을 하나씩 처리한다. 풀 2개면 트랜잭션 1개와 여유 1개가 있다. 유휴 환경이 연결을 잡고 있지 않게 min 0으로 둔다.
+  - 상한: 전체 연결 수는 동시 실행 환경 수 × 2다. Aurora `max_connections`를 넘지 않도록 예약 동시성으로 제한해야 한다.
+- 관리 포트: 따로 두지 않는다. Lambda 리스너는 하나다. health는 인증 체인 뒤에 있고 상태 확인 전용 예외는 없다.
+- 기동 시 DB 접속: `ddl-auto=validate` 때문에 첫 기동 때 스키마를 확인한다(콜드 스타트 비용).
+
+## 경로 가드가 필요한 이유
+컨테이너 라이브러리는 원격 주소를 이렇게 채운다(바이트코드 확인, aws-serverless-java-container-core 2.1.5).
+- API Gateway 이벤트에 요청 identity가 없으면 `127.0.0.1`
+- ALB 이벤트면 `X-Forwarded-For` 헤더 값
+
+둘 다 loopback 판정을 통과할 수 있으므로, Lambda에서는 `/internal/**`을 경로로 막는다. 정규화 우회(중복 슬래시, dot 세그먼트, 퍼센트 인코딩, 세미콜론, 대소문자, context path)는 단위 시험에서 확인한다.
+
+## 한계
+- 실제 Lambda에서 기동·응답 시간을 측정하지 않았다. 측정 전까지 콜드 스타트 값은 알 수 없다.
+- zip 크기: 압축 전 약 87 MiB, 압축 후 약 78 MiB(압축 해제 후 약 87 MiB, 제한 250 MB 이내).
+- Lambda 컨테이너 라이브러리는 Spring Boot 3.4.5와 맞는 2.1.5를 쓴다. Boot 버전은 올리지 않았다.
+- 스케줄러·비동기 작업은 없다(grep 확인). 따라서 Lambda 시간 제한 밖에서 도는 작업은 없다.
+- Redis(토큰 블랙리스트, OAuth state)는 Lambda에서도 연결이 필요하다. 연결이 안 되면 해당 기능만 실패한다.
+
+## 실제 Lambda 실행까지 남은 조건
+- 코드: Testcontainers 시험 전체 통과(CI 실행 결과 필요).
+- 인프라(Owner 승인 필요): 함수 Role, VPC 서브넷·보안 그룹(Aurora·Redis 접근), API Gateway 라우팅, Secret 주입(게이트웨이 비밀, JWT, DB 자격증명), 로그·알람.
+- 배포·트래픽 전환: AWS 적용과 실제 트래픽 전환은 Owner 게이트다.
+- 측정: 콜드 스타트, 첫 요청, 연결 수, 메모리 사용량.
