@@ -6,6 +6,8 @@ import carelog.carelog.identity.app.port.IdentityAccount;
 import carelog.carelog.identity.app.port.IdentityAccountRegistrationPort;
 import carelog.carelog.identity.app.port.PasswordCredentialUpdatePort;
 import carelog.carelog.identity.app.port.UpdatedPasswordCredential;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionStore;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionStore.Requester;
 import carelog.carelog.user.domain.*;
 import carelog.carelog.user.web.dto.*;
 import lombok.*;
@@ -22,6 +24,7 @@ import java.util.UUID;
 public class UserServiceImpl implements UserService {
 
     private final UserRepository userRepository;
+    private final ExternalManagerProjectionStore managers;
     private final PasswordEncoder passwordEncoder;
     private final IdentityAccountRegistrationPort identityAccountRegistrationPort;
     private final PasswordCredentialUpdatePort passwordCredentialUpdatePort;
@@ -39,6 +42,11 @@ public class UserServiceImpl implements UserService {
                 || !requester.getPublicId().equals(target.getPublicId())) {
             throw new CustomException(ExceptionStatus.USER_NOT_FOUND);
         }
+    }
+
+    private static Requester requesterOf(UserPrincipal principal) {
+        return principal == null ? new Requester(null, null, null)
+                : new Requester(principal.getOrganizationId(), principal.getAccountId(), principal.getPublicId());
     }
 
     @Override
@@ -92,18 +100,16 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public UserResponse findUserByUserId(String userId, UserPrincipal requester) {
-        User user = userRepository.findByUserId(userId)
+        return managers.findOwnProfileByUserId(requesterOf(requester), userId)
+                .map(UserResponse::from)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
-        requireSelf(user, requester);
-        return UserResponse.from(user);
     }
 
     @Override
     public UserResponse findUserByEmail(String email, UserPrincipal requester) {
-        User user = userRepository.findByEmail(email)
+        return managers.findOwnProfileByEmail(requesterOf(requester), email)
+                .map(UserResponse::from)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
-        requireSelf(user, requester);
-        return UserResponse.from(user);
     }
 
     @Transactional
@@ -148,15 +154,12 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional
     public void deleteUser(UUID publicId, UserPrincipal requester) {
-        User user = findUserEntityByPublicId(publicId);
-
-        // Product Customer API에는 delete capability가 없으며, generic User delete도 CUSTOMER를 거부한다.
-        if (user.getRole() == UserRole.CUSTOMER) {
-            throw new CustomException(ExceptionStatus.ACCESS_DENIED);
+        switch (managers.withdraw(requesterOf(requester), publicId)) {
+            case WITHDRAWN -> { }
+            case NOT_FOUND -> throw new CustomException(ExceptionStatus.USER_NOT_FOUND);
+            // Product Customer API에는 delete capability가 없으며, generic User delete도 CUSTOMER를 거부한다.
+            case NOT_A_MANAGER -> throw new CustomException(ExceptionStatus.ACCESS_DENIED);
         }
-        requireSelf(user, requester);
-
-        userRepository.delete(user);
     }
 
     @Override

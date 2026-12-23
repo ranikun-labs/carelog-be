@@ -8,6 +8,7 @@ import carelog.carelog.identity.app.port.IdentityAccountRegistrationPort;
 import carelog.carelog.identity.app.port.PasswordCredentialUpdatePort;
 import carelog.carelog.identity.app.port.UpdatedPasswordCredential;
 import carelog.carelog.user.domain.*;
+import carelog.carelog.user.infra.JpaExternalManagerProjectionStore;
 import carelog.carelog.user.web.dto.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.*;
@@ -42,8 +43,14 @@ class UserServiceImplTest {
     @Mock
     private PasswordCredentialUpdatePort passwordCredentialUpdatePort;
 
-    @InjectMocks
     private UserServiceImpl userService;
+
+    @BeforeEach
+    void setUp() {
+        // 본인 확인과 삭제 규칙은 실제 JPA 저장소의 것을 그대로 시험한다.
+        userService = new UserServiceImpl(userRepository, new JpaExternalManagerProjectionStore(userRepository, null),
+                passwordEncoder, identityAccountRegistrationPort, passwordCredentialUpdatePort);
+    }
 
     private ManagerCreateRequest newRequest() {
         return new ManagerCreateRequest(

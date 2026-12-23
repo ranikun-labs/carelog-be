@@ -2,14 +2,24 @@ package carelog.carelog.user.infra;
 
 import carelog.carelog.CarelogApplication;
 import carelog.carelog.PostgreSqlTestContainerConfiguration;
+import carelog.carelog.auth.app.AuthService;
+import carelog.carelog.auth.app.JwtTokenProvider;
+import carelog.carelog.auth.app.port.TokenSessionPort;
+import carelog.carelog.auth.web.dto.request.TokenRefreshRequest;
+import carelog.carelog.common.web.exception.CustomException;
+import carelog.carelog.common.web.exception.ExceptionStatus;
 import carelog.carelog.user.app.projection.ExternalManagerProjectionService;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionService.Projection;
 import carelog.carelog.user.app.projection.ExternalManagerProjectionService.ProjectionConflictException;
 import carelog.carelog.user.app.projection.ExternalManagerProjectionStore;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
@@ -18,11 +28,15 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -36,6 +50,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @Import(PostgreSqlTestContainerConfiguration.class)
 @DirtiesContext
+@ExtendWith(OutputCaptureExtension.class)
 class ExternalManagerProjectionDynamoStoreWiringIntegrationTest {
 
     static final String SERVICE_SECRET = "test-platform-identity-service-secret-0123456789";
@@ -45,6 +60,10 @@ class ExternalManagerProjectionDynamoStoreWiringIntegrationTest {
     @Autowired private ExternalManagerProjectionStore store;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private MockMvc mockMvc;
+    @Autowired private AuthService auth;
+    @Autowired private JwtTokenProvider tokens;
+    @Autowired private TokenSessionPort sessions;
+    @Autowired private TransactionTemplate transactions;
 
     @DynamicPropertySource
     static void dynamoDbStore(DynamicPropertyRegistry registry) {
@@ -95,6 +114,72 @@ class ExternalManagerProjectionDynamoStoreWiringIntegrationTest {
                         "deletedAt", "2026-08-20T00:00:00Z"));
         claims(account).andExpect(status().isNotFound());
         claims(UUID.randomUUID()).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void 본인_정보는_본인만_보고_로그에_남지_않는다(CapturedOutput output) throws Exception {
+        Projection me = signUp("비밀담당자");
+        Projection other = signUp("다른담당자");
+        String login = "login-" + me.externalAccountId();
+        String email = me.externalAccountId() + "@example.test";
+
+        for (String path : List.of("/users/user-id/" + login, "/users/email/" + email)) {
+            mockMvc.perform(as(get(path), me)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.publicId").value(me.publicId().toString()))
+                    .andExpect(jsonPath("$.data.email").value(email))
+                    .andExpect(jsonPath("$.data.name").value("비밀담당자"))
+                    .andExpect(jsonPath("$.data.role").value("MANAGER"))
+                    .andExpect(jsonPath("$.data.managerType").value("PHYSICAL_THERAPIST"));
+            // 남의 값은 있는 계정이든 없는 계정이든 같은 404다
+            mockMvc.perform(as(get(path), other)).andExpect(status().isNotFound());
+            mockMvc.perform(as(get(path + "x"), me)).andExpect(status().isNotFound());
+        }
+        mockMvc.perform(as(get("/users/user-id/" + login), me))
+                .andExpect(jsonPath("$.data.userId").value(login));
+
+        assertThat(output.getAll()).doesNotContain("비밀담당자", login, email);
+    }
+
+    @Test
+    void 탈퇴하면_조회와_클레임과_토큰_갱신과_가입_재시도가_모두_거절된다() throws Exception {
+        Projection me = signUp("담당자");
+        Projection other = signUp("담당자");
+        UUID account = me.externalAccountId();
+        jdbc.update("INSERT INTO platform_accounts (id, status, created_at, updated_at)"
+                + " VALUES (?, 'ACTIVE', now(), now())", account);
+        String first = tokens.generateRefreshToken(account);
+        transactions.executeWithoutResult(status ->
+                sessions.replaceForAccount(account, first, tokens.getRefreshTokenExpiryDate()));
+        String refresh = auth.refreshToken(new TokenRefreshRequest(first)).refreshToken();
+
+        mockMvc.perform(as(delete("/users/" + me.publicId()), other)).andExpect(status().isNotFound());
+        claims(account).andExpect(status().isOk());
+
+        mockMvc.perform(as(delete("/users/" + me.publicId()), me)).andExpect(status().isNoContent());
+        mockMvc.perform(as(delete("/users/" + me.publicId()), me)).andExpect(status().isNotFound());
+
+        mockMvc.perform(as(get("/users/email/" + account + "@example.test"), me)).andExpect(status().isNotFound());
+        claims(account).andExpect(status().isNotFound());
+        assertThatThrownBy(() -> auth.refreshToken(new TokenRefreshRequest(refresh)))
+                .isInstanceOfSatisfying(CustomException.class,
+                        e -> assertThat(e.getExceptionStatus()).isEqualTo(ExceptionStatus.USER_NOT_FOUND));
+        assertThatThrownBy(() -> service.project(account, "login-" + account, account + "@example.test", "담당자"))
+                .isInstanceOf(ProjectionConflictException.class);
+        claims(other.externalAccountId()).andExpect(status().isOk());
+    }
+
+    private Projection signUp(String name) {
+        UUID account = UUID.randomUUID();
+        return service.project(account, "login-" + account, account + "@example.test", name);
+    }
+
+    private static MockHttpServletRequestBuilder as(MockHttpServletRequestBuilder request, Projection manager) {
+        return request
+                .header("X-Gateway-Secret", "test-gateway-internal-secret")
+                .header("X-User-Id", manager.externalAccountId().toString())
+                .header("X-Organization-Id", manager.organizationId().toString())
+                .header("X-Role", "MANAGER")
+                .header("X-Public-Id", manager.publicId().toString());
     }
 
     private ResultActions claims(UUID account) throws Exception {

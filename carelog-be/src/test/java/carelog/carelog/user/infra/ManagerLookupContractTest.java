@@ -1,7 +1,11 @@
 package carelog.carelog.user.infra;
 
 import carelog.carelog.user.app.projection.ExternalManagerProjectionService.Projection;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionService.ProjectionConflictException;
 import carelog.carelog.user.app.projection.ExternalManagerProjectionStore;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionStore.Requester;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionStore.Withdrawal;
+import carelog.carelog.user.domain.ManagerType;
 import carelog.carelog.user.domain.User;
 import carelog.carelog.user.domain.UserRole;
 import org.junit.jupiter.api.Test;
@@ -11,6 +15,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** 매니저 조회 계약 테스트. 저장소 구현은 이 추상 클래스를 상속하고 훅만 제공한다. 조직 필터는 걸지 않는다. */
 abstract class ManagerLookupContractTest {
@@ -75,6 +80,71 @@ abstract class ManagerLookupContractTest {
         assertThat(forSignIn(UUID.randomUUID())).isEmpty();
         assertThat(forSignIn(manager.publicId())).isEmpty();
         assertThat(forSignIn(manager.organizationId())).isEmpty();
+    }
+
+    protected static Requester self(Projection manager) {
+        return new Requester(manager.organizationId(), manager.externalAccountId(), manager.publicId());
+    }
+
+    private static String login(Projection manager) {
+        return "login-" + manager.externalAccountId();
+    }
+
+    private static String email(Projection manager) {
+        return manager.externalAccountId() + "@example.test";
+    }
+
+    @Test
+    void 본인_정보는_본인의_로그인_ID와_이메일로만_찾는다() {
+        Projection manager = signUp();
+        Projection other = signUp();
+
+        assertThat(store().findOwnProfileByUserId(self(manager), login(manager))).get()
+                .satisfies(user -> assertThat(user.getUserId()).isEqualTo(login(manager)));
+        for (Optional<User> found : List.of(
+                store().findOwnProfileByUserId(self(manager), login(manager)),
+                store().findOwnProfileByEmail(self(manager), email(manager)))) {
+            assertThat(found).get().satisfies(user -> {
+                assertThat(user.getPublicId()).isEqualTo(manager.publicId());
+                assertThat(user.getEmail()).isEqualTo(email(manager));
+                assertThat(user.getName()).isEqualTo("담당자");
+                assertThat(user.getRole()).isEqualTo(UserRole.MANAGER);
+                assertThat(user.getManagerType()).isEqualTo(ManagerType.PHYSICAL_THERAPIST);
+                assertThat(user.getPhoneEncrypted()).isNull();
+                assertThat(user.getAddressEncrypted()).isNull();
+            });
+        }
+        for (Requester stranger : List.of(self(other), new Requester(null, null, null))) {
+            assertThat(store().findOwnProfileByUserId(stranger, login(manager))).isEmpty();
+            assertThat(store().findOwnProfileByEmail(stranger, email(manager))).isEmpty();
+        }
+        // 대소문자까지 같아야 한다
+        assertThat(store().findOwnProfileByUserId(self(manager), login(manager).toUpperCase())).isEmpty();
+        assertThat(store().findOwnProfileByEmail(self(manager), email(manager).toUpperCase())).isEmpty();
+    }
+
+    @Test
+    void 탈퇴는_본인만_한_번_할_수_있고_다시_가입할_수_없다() {
+        Projection manager = signUp();
+        Projection other = signUp();
+
+        assertThat(store().withdraw(self(other), manager.publicId())).isEqualTo(Withdrawal.NOT_FOUND);
+        assertThat(store().withdraw(new Requester(null, null, null), manager.publicId()))
+                .isEqualTo(Withdrawal.NOT_FOUND);
+        assertThat(store().withdraw(self(manager), UUID.randomUUID())).isEqualTo(Withdrawal.NOT_FOUND);
+        assertThat(forSignIn(manager.externalAccountId())).isPresent();
+
+        assertThat(store().withdraw(self(manager), manager.publicId())).isEqualTo(Withdrawal.WITHDRAWN);
+        assertThat(store().withdraw(self(manager), manager.publicId())).isEqualTo(Withdrawal.NOT_FOUND);
+
+        assertThat(store().findOwnProfileByUserId(self(manager), login(manager))).isEmpty();
+        assertThat(store().findOwnProfileByEmail(self(manager), email(manager))).isEmpty();
+        assertThat(forSignIn(manager.externalAccountId())).isEmpty();
+        assertThat(byAccount(manager.organizationId(), manager.externalAccountId())).isEmpty();
+        assertThatThrownBy(() -> store().project(
+                manager.externalAccountId(), login(manager), email(manager), "담당자"))
+                .isInstanceOf(ProjectionConflictException.class);
+        assertThat(forSignIn(other.externalAccountId())).isPresent();
     }
 
     @Test
