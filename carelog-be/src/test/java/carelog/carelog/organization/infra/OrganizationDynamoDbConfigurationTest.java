@@ -23,6 +23,10 @@ class OrganizationDynamoDbConfigurationTest {
 
     private final ApplicationContextRunner enabled = runner.withPropertyValues(
             "carelog.organization.store=dynamodb",
+            "carelog.organization-key.store=dynamodb",
+            "carelog.customer.store=dynamodb",
+            "carelog.relation.store=dynamodb",
+            "carelog.customer-event.store=dynamodb",
             "carelog.organization.dynamodb.table-name=carelog-organization-test",
             "carelog.organization.dynamodb.region=ap-northeast-2",
             "carelog.organization.dynamodb.endpoint=http://localhost:8000");
@@ -61,8 +65,16 @@ class OrganizationDynamoDbConfigurationTest {
                         .hasStackTraceContaining("조직 DynamoDB 저장소의 " + setting + " 설정이 비어 있다"));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"organization-key", "customer", "relation", "customer-event"})
+    void 함께_켜야_하는_저장소가_꺼져_있으면_시작에_실패한다(String store) {
+        enabled.withPropertyValues("spring.profiles.active=test", "carelog." + store + ".store=jpa")
+                .run(context -> assertThat(context).getFailure()
+                        .hasStackTraceContaining("켜지지 않은 저장소: [" + store + "]"));
+    }
+
     @Test
-    void 조직_키_보관을_함께_켜지_않으면_시작에_실패한다() {
+    void 조직_키를_꺼낼_수_없으면_시작에_실패한다() {
         enabled.withPropertyValues("spring.profiles.active=test")
                 .withUserConfiguration(OrganizationKeyProvisioner.class)
                 .run(context -> assertThat(context).getFailure().hasStackTraceContaining("OrganizationKeys"));

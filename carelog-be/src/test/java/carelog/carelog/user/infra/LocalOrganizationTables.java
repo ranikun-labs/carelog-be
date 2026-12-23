@@ -49,10 +49,11 @@ final class LocalOrganizationTables implements AutoCloseable {
         }
     }
 
-    /** 애플리케이션을 이 표에 연결하는 설정. */
+    /** 애플리케이션을 이 표에 연결하는 설정. 함께 켜야 하는 나머지 저장소는 켜기만 하고 표는 만들지 않는다. */
     Map<String, Object> properties() {
         Map<String, Object> properties = new HashMap<>();
-        for (String[] store : new String[][]{{"organization", ORGANIZATIONS}, {"organization-key", KEYS}}) {
+        for (String[] store : new String[][]{{"organization", ORGANIZATIONS}, {"organization-key", KEYS},
+                {"customer", "unused"}, {"customer-event", "unused"}, {"relation", "unused"}}) {
             String prefix = "carelog." + store[0];
             properties.put(prefix + ".store", "dynamodb");
             properties.put(prefix + ".dynamodb.table-name", store[1]);

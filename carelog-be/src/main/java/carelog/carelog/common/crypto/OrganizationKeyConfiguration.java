@@ -1,5 +1,6 @@
 package carelog.carelog.common.crypto;
 
+import carelog.carelog.common.dynamodb.DynamoStoreGroup;
 import carelog.carelog.common.dynamodb.GuardedDynamoDbClientFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -16,6 +17,7 @@ import java.time.Duration;
  * 조직 키 보관을 켰을 때만({@code carelog.organization-key.store=dynamodb}) 빈을 만든다. 기본은 꺼짐이다.
  *
  * <p>프로필과 접속 주소 제한은 다른 저장소와 같다({@link GuardedDynamoDbClientFactory}). 표는 여기서 만들지 않는다.
+ * {@link DynamoStoreGroup}의 저장소와 함께 켜야 시작한다.
  * 감싸는 키({@code carelog.organization-key.local.wrapping-key})는 기본값이 없어, 넣지 않으면 시작하지 않는다.
  */
 @Configuration(proxyBeanMethods = false)
@@ -32,6 +34,7 @@ class OrganizationKeyConfiguration {
             @Value("${carelog.organization-key.dynamodb.endpoint:}") String endpoint,
             @Value("${carelog.organization-key.dynamodb.table-name:}") String tableName
     ) {
+        DynamoStoreGroup.requireAllEnabled(environment);
         return GuardedDynamoDbClientFactory.create(environment, "조직 키", region, endpoint, tableName);
     }
 
