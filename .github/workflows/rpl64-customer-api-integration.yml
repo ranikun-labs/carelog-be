@@ -102,36 +102,10 @@ jobs:
         working-directory: carelog-fe
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: Run Customer and CustomerEvent PostgreSQL tests without FE inputs
+      # 시험을 골라 돌리면 새 시험이 빠져도 드러나지 않으므로 전체를 돌린다.
+      - name: Run all Carelog backend tests without FE inputs
         run: |
-          ./gradlew :carelog-be:test \
-            --tests 'carelog.carelog.customer.CustomerProductApiIntegrationTest' \
-            --tests 'carelog.carelog.customerevent.CustomerEventProductApiIntegrationTest' \
-            --tests 'carelog.carelog.user.app.projection.ExternalManagerProjectionIntegrationTest' \
-            --tests 'carelog.carelog.idempotency.IdempotentCreateIntegrationTest' \
-            --tests 'carelog.carelog.common.idempotency.*' \
-            --tests 'carelog.carelog.migration.IdentityFoundationMigrationTest' \
-            --tests 'carelog.carelog.customerevent.CustomerEventConcurrencyIntegrationTest' \
-            --tests 'carelog.carelog.customer.app.CustomerServiceImplTest' \
-            --tests 'carelog.carelog.customer.web.CustomerControllerTest' \
-            --tests 'carelog.carelog.user.*' \
-            --tests 'carelog.carelog.identity.ManagerRegistrationAndLoginIntegrationTest' \
-            --tests 'carelog.carelog.identity.PasswordChangeRollbackIntegrationTest' \
-            --tests 'carelog.carelog.auth.integration.RefreshTokenRotationIntegrationTest' \
-            --tests 'carelog.carelog.auth.integration.OAuthExistingAccountAuthenticationIntegrationTest' \
-            --tests 'carelog.carelog.auth.app.RefreshTokenHardeningTest' \
-            --tests 'carelog.carelog.auth.app.AuthServiceImplCharacterizationTest' \
-            --tests 'carelog.carelog.auth.app.adapter.LegacyTokenSessionAdapterTest' \
-            --tests 'carelog.carelog.migration.RefreshTokenExpandMigrationTest' \
-            --tests 'carelog.carelog.journal.*' \
-            --tests 'carelog.carelog.journal.infra.DynamoJournalTemplateRepositoryAdapterLocalIntegrationTest' \
-            --tests 'carelog.carelog.journal.infra.DynamoJournalTemplateRepositoryAdapterTest' \
-            --tests 'carelog.carelog.journal.infra.JournalTemplateDynamoMapperTest' \
-            --tests 'carelog.carelog.journal.infra.JournalTemplateStoreSelectionTest' \
-            --tests 'carelog.carelog.customer.CustomerBoundaryArchitectureTest' \
-            --tests 'carelog.carelog.customerevent.*' \
-            --tests 'carelog.carelog.relation.*' \
-            --no-daemon --stacktrace --console=plain
+          ./gradlew :carelog-be:test --no-daemon --stacktrace --console=plain
 
       - name: Verify RPL-465 permission tests executed and passed
         if: always()
@@ -164,7 +138,7 @@ jobs:
               "carelog.carelog.journal.infra.JournalTemplateDynamoMapperTest",
               "carelog.carelog.journal.infra.JournalTemplateStoreSelectionTest",
               # RPL-606: 저장소 전환 대상(진료 일지·담당 관계·일정·멱등 기록)의 계약·경계·동시성 실행 증거
-              # 저장소 시험을 새로 만들면 위 실행 목록과 여기에 함께 추가한다(없거나 0건·skipped는 실패).
+              # 저장소 시험을 새로 만들면 여기에 추가한다(없거나 0건·skipped는 실패).
               "carelog.carelog.journal.infra.JpaRelationJournalRepositoryAdapterIntegrationTest",
               "carelog.carelog.journal.infra.JpaRelationJournalRepositoryAdapterTest",
               "carelog.carelog.journal.RelationJournalBoundaryArchitectureTest",
@@ -176,6 +150,15 @@ jobs:
               "carelog.carelog.customerevent.CustomerEventProductApiIntegrationTest",
               "carelog.carelog.customerevent.CustomerEventConcurrencyIntegrationTest",
               "carelog.carelog.customerevent.domain.CustomerEventTest",
+              "carelog.carelog.customerevent.infra.CustomerEventDynamoStoreApiIntegrationTest",
+              "carelog.carelog.customerevent.infra.CustomerEventStoreSelectionTest",
+              "carelog.carelog.customerevent.infra.DynamoCustomerEventRepositoryAdapterLocalIntegrationTest",
+              "carelog.carelog.customerevent.infra.DynamoCustomerEventRepositoryAdapterTest",
+              "carelog.carelog.customerevent.infra.DynamoCustomerEventUncertainWriteIntegrationTest",
+              # RPL-606: 조직 키 저장소(실제 엔진 계약·실패 처리·설정 선택)의 실행 증거
+              "carelog.carelog.common.crypto.DynamoOrganizationKeyStoreLocalIntegrationTest",
+              "carelog.carelog.common.crypto.DynamoOrganizationKeyStoreFailureTest",
+              "carelog.carelog.common.crypto.OrganizationKeyConfigurationTest",
               "carelog.carelog.idempotency.IdempotentCreateIntegrationTest",
               "carelog.carelog.common.idempotency.IdempotencyFingerprintTest",
               "carelog.carelog.common.idempotency.IdempotencyKeyValidatorTest",
