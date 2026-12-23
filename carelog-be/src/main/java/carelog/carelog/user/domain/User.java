@@ -96,6 +96,23 @@ public class User extends TenantBaseEntity {
         return user;
     }
 
+    /** 저장소에 있던 값으로 고객을 다시 만든다. JPA가 아닌 고객 저장소 어댑터만 쓴다. */
+    public static User restoreCustomer(
+            UUID publicId, UUID organizationId, String name, String customerMemo,
+            OffsetDateTime createdAt, OffsetDateTime updatedAt, String createdBy, String updatedBy) {
+        User customer = customerReference(publicId, organizationId);
+        customer.name = name;
+        customer.customerMemo = customerMemo;
+        customer.recordAudit(createdAt, updatedAt, createdBy, updatedBy);
+        return customer;
+    }
+
+    /** JPA 감사 리스너가 없는 저장소 어댑터가 감사 값을 기록할 때 쓴다. */
+    @Override
+    public void recordAudit(OffsetDateTime createdAt, OffsetDateTime updatedAt, String createdBy, String updatedBy) {
+        super.recordAudit(createdAt, updatedAt, createdBy, updatedBy);
+    }
+
     @Builder
     public User(
             String userId, String email, String password, String name,
