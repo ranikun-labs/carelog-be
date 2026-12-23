@@ -42,6 +42,7 @@ public interface CustomerRepository {
     /**
      * 현재 상태에 change를 적용해 저장하고 결과를 돌려준다. 대상이 없으면 change를 부르지 않고 빈 값이다.
      * change가 예외를 던지면 아무것도 저장하지 않는다. 구현에 따라 change가 여러 번 불릴 수 있다.
+     * 콜백 안에서 외부 호출이나 다른 저장을 하지 않는다.
      */
     Optional<User> update(UUID organizationId, UUID publicId, Consumer<User> change);
 }
