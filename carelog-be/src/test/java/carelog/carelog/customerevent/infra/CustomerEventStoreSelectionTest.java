@@ -24,6 +24,10 @@ class CustomerEventStoreSelectionTest {
 
     private static final String[] DYNAMO_SETTINGS = {
             "carelog.customer-event.store=dynamodb",
+            "carelog.organization-key.store=dynamodb",
+            "carelog.organization.store=dynamodb",
+            "carelog.customer.store=dynamodb",
+            "carelog.relation.store=dynamodb",
             "carelog.customer-event.dynamodb.table-name=carelog-customer-event-test",
             "carelog.customer-event.dynamodb.region=ap-northeast-2",
             "carelog.customer-event.dynamodb.endpoint=http://localhost:8000"
@@ -86,6 +90,14 @@ class CustomerEventStoreSelectionTest {
     void 조직_키_보관을_함께_켜지_않으면_시작에서_실패한다() {
         withoutKeys.withPropertyValues(DYNAMO_SETTINGS).withPropertyValues("spring.profiles.active=test")
                 .run(context -> assertThat(context).getFailure().hasStackTraceContaining("OrganizationKeys"));
+    }
+
+    @Test
+    void 조직_저장소가_꺼져_있으면_이유를_알리며_시작에서_실패한다() {
+        runner.withPropertyValues(DYNAMO_SETTINGS)
+                .withPropertyValues("spring.profiles.active=test", "carelog.organization.store=jpa")
+                .run(context -> assertThat(context).getFailure().rootCause()
+                        .hasMessageContaining("함께 켜야 한다"));
     }
 
     @Test

@@ -31,6 +31,10 @@ class OrganizationKeyConfigurationTest {
 
     private final ApplicationContextRunner enabled = runner.withPropertyValues(
             "carelog.organization-key.store=dynamodb",
+            "carelog.organization.store=dynamodb",
+            "carelog.customer.store=dynamodb",
+            "carelog.relation.store=dynamodb",
+            "carelog.customer-event.store=dynamodb",
             "carelog.organization-key.dynamodb.table-name=carelog-organization-key-test",
             "carelog.organization-key.dynamodb.region=ap-northeast-2",
             "carelog.organization-key.dynamodb.endpoint=http://localhost:8000",
@@ -78,10 +82,21 @@ class OrganizationKeyConfigurationTest {
     }
 
     @Test
+    void 조직_저장소가_꺼져_있으면_시작에_실패한다() {
+        enabled.withPropertyValues("spring.profiles.active=test", "carelog.organization.store=jpa")
+                .run(context -> assertThat(context).getFailure()
+                        .hasStackTraceContaining("켜지지 않은 저장소: [organization]"));
+    }
+
+    @Test
     void 감싸는_키가_없으면_시작에_실패한다() {
         runner.withPropertyValues(
                 "spring.profiles.active=test",
                 "carelog.organization-key.store=dynamodb",
+                "carelog.organization.store=dynamodb",
+                "carelog.customer.store=dynamodb",
+                "carelog.relation.store=dynamodb",
+                "carelog.customer-event.store=dynamodb",
                 "carelog.organization-key.dynamodb.table-name=t",
                 "carelog.organization-key.dynamodb.region=ap-northeast-2",
                 "carelog.organization-key.dynamodb.endpoint=http://localhost:8000"

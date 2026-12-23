@@ -1,5 +1,6 @@
 package carelog.carelog.customerevent.infra;
 
+import carelog.carelog.common.dynamodb.DynamoStoreGroup;
 import carelog.carelog.common.dynamodb.GuardedDynamoDbClientFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -14,7 +15,7 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
  *
  * <p>일정과 생성 멱등 기록은 이 설정 하나로 함께 옮겨진다. 둘 중 하나만 켜는 설정은 두지 않는다.
  *
- * <p>제목과 메모를 암호화하므로 조직 키 보관({@code carelog.organization-key.store=dynamodb})도 켜야 시작한다.
+ * <p>{@link DynamoStoreGroup}의 저장소와 함께 켜야 시작한다.
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "carelog.customer-event", name = "store", havingValue = "dynamodb")
@@ -29,6 +30,7 @@ class CustomerEventDynamoDbConfiguration {
             @Value("${carelog.customer-event.dynamodb.endpoint:}") String endpoint,
             @Value("${carelog.customer-event.dynamodb.table-name:}") String tableName
     ) {
+        DynamoStoreGroup.requireAllEnabled(environment);
         return GuardedDynamoDbClientFactory.create(environment, "고객 일정", region, endpoint, tableName);
     }
 }

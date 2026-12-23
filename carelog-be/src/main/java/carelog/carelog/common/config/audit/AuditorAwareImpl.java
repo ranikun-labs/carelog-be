@@ -1,5 +1,6 @@
 package carelog.carelog.common.config.audit;
 
+import carelog.carelog.auth.app.UserPrincipal;
 import org.springframework.data.domain.AuditorAware;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -21,6 +22,12 @@ public class AuditorAwareImpl implements AuditorAware<String> {
             }
 
             Object principal = authentication.getPrincipal();
+
+            // 로그인 ID는 이메일일 수 있어 작성자로 남기지 않는다. 계정 ID가 없으면 SYSTEM이다.
+            if (principal instanceof UserPrincipal userPrincipal) {
+                return Optional.of(userPrincipal.getAccountId() == null
+                        ? SYSTEM : userPrincipal.getAccountId().toString());
+            }
 
             if (principal instanceof UserDetails userDetails) {
                 String username = userDetails.getUsername();
