@@ -40,7 +40,7 @@ ECS 배포는 그대로 두고, 같은 Spring 앱을 AWS Lambda(API Gateway 프�
 
 ## 한계
 - 실제 Lambda에서 기동·응답 시간을 측정하지 않았다. 측정 전까지 콜드 스타트 값은 알 수 없다.
-- zip 크기: 압축 전 약 87 MiB, 압축 후 약 78 MiB(압축 해제 후 약 87 MiB, 제한 250 MB 이내).
+- zip 크기: 압축 후 81,698,915 bytes(약 78 MiB), 압축 해제 후 91,630,969 bytes(약 87 MiB). 제한 250 MB 이내.
 - Lambda 컨테이너 라이브러리는 Spring Boot 3.4.5와 맞는 2.1.5를 쓴다. Boot 버전은 올리지 않았다.
 - 스케줄러·비동기 작업은 없다(grep 확인). 따라서 Lambda 시간 제한 밖에서 도는 작업은 없다.
 - Redis(토큰 블랙리스트, OAuth state)는 Lambda에서도 연결이 필요하다. 연결이 안 되면 해당 기능만 실패한다.
