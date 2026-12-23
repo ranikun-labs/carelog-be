@@ -50,7 +50,10 @@ ECS 배포는 그대로 두고, 같은 Spring 앱을 AWS Lambda(API Gateway 프�
 둘 다 loopback 판정을 통과할 수 있으므로, Lambda에서는 `/internal/**`을 경로로 막는다. 정규화 우회(중복 슬래시, dot 세그먼트, 퍼센트 인코딩, 세미콜론, 대소문자, context path)는 단위 시험에서 확인한다.
 
 ## 한계
-- 경로 접두사: Lambda 프로필은 `context-path`를 비운다. 컨테이너가 이벤트 path를 그대로 쓰기 때문이다(CI에서 `/api/v1` 경로가 매핑되지 않아 500 확인). 따라서 API Gateway의 base path 매핑이 `/api/v1`을 제거해 Lambda에 `/users/customers` 같은 경로로 넘겨야 한다. 이 매핑은 인프라 작업이며 아직 없다.
+- 경로 접두사: 외부 주소는 ECS와 같은 `/api/v1/...`이다. Gateway와 HTTP API는 접두사를 떼지 않고 그대로 보내며, 도메인 매핑은 두지 않는다. 핸들러가 `/api/v1`을 직접 뗀다.
+  - `/api/v1` 또는 `/api/v1/`로 시작하는 주소만 받는다. `/api/v10/...`, `/api/v1x/...`, 대소문자 다른 접두사는 404로 닫는다.
+  - 접두사가 두 번 붙은 `/api/v1/api/v1/internal/...`은 가드가 403으로 막는다.
+  - 응답에 Location 등 절대 URL을 만드는 코드는 없다(확인함). 그래서 응답 주소 형태는 ECS와 같다.
 - 실제 Lambda에서 기동·응답 시간을 측정하지 않았다. 측정 전까지 콜드 스타트 값은 알 수 없다.
 - zip 크기: 압축 후 81,698,915 bytes(약 78 MiB), 압축 해제 후 91,630,969 bytes(약 87 MiB). 제한 250 MB 이내.
 - Lambda 컨테이너 라이브러리는 Spring Boot 3.4.5와 맞는 2.1.5를 쓴다. Boot 버전은 올리지 않았다.
