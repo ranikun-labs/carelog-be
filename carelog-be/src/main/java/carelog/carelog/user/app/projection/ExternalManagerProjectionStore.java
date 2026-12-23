@@ -2,7 +2,9 @@ package carelog.carelog.user.app.projection;
 
 import carelog.carelog.user.app.projection.ExternalManagerProjectionService.Projection;
 import carelog.carelog.user.app.projection.ExternalManagerProjectionService.ProjectionConflictException;
+import carelog.carelog.user.domain.User;
 
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -17,4 +19,15 @@ import java.util.UUID;
 public interface ExternalManagerProjectionStore {
 
     Projection project(UUID externalAccountId, String userId, String email, String name);
+
+    /**
+     * 로그인한 계정의 매니저. 다른 조직이거나, 삭제됐거나, 가입을 마치지 않았으면 빈 값이다. 가장 최근에 확정된 상태를 읽는다.
+     *
+     * <p>매니저인지 확인하고 다른 데이터와 잇는 데만 쓴다. 저장소에 따라 이름, 이메일 같은 값은 비어 있다.
+     * PostgreSQL 구현은 외부 계정으로 바뀌지 않은 로컬 계정도 찾는다.
+     */
+    Optional<User> findManagerByAccountId(UUID organizationId, UUID accountId);
+
+    /** 공개 ID로 찾은 매니저. 조직과 삭제 조건, 돌려주는 값의 제한은 {@link #findManagerByAccountId}와 같다. */
+    Optional<User> findManagerByPublicId(UUID organizationId, UUID publicId);
 }

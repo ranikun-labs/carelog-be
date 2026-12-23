@@ -12,6 +12,7 @@ import carelog.carelog.user.app.projection.ExternalManagerProjectionService.Proj
 import carelog.carelog.user.app.projection.ExternalManagerProjectionService.ProjectionConflictException;
 import carelog.carelog.user.app.projection.ExternalManagerProjectionStore;
 import carelog.carelog.user.domain.ManagerType;
+import carelog.carelog.user.domain.User;
 import carelog.carelog.user.domain.UserRepository;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -36,6 +37,7 @@ import java.time.Clock;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Set;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -140,6 +142,32 @@ class DynamoExternalManagerProjectionStore implements ExternalManagerProjectionS
         return enrollment.toProjection();
     }
 
+    @Override
+    public Optional<User> findManagerByAccountId(UUID organizationId, UUID accountId) {
+        Enrollment enrollment = findEnrollment(accountId);
+        if (enrollment == null || enrollment.encryptedReceipt() == null
+                || !enrollment.organizationId().equals(organizationId)) {
+            return Optional.empty();
+        }
+        Map<String, AttributeValue> manager = getItem(managerKey(enrollment));
+        if (manager.isEmpty()) {
+            throw new IllegalStateException("영수증은 있는데 매니저 항목이 없다");
+        }
+        return toManager(organizationId, enrollment.publicId(), manager);
+    }
+
+    @Override
+    public Optional<User> findManagerByPublicId(UUID organizationId, UUID publicId) {
+        Map<String, AttributeValue> manager = getItem(managerKey(organizationId, publicId));
+        return manager.isEmpty() ? Optional.empty() : toManager(organizationId, publicId, manager);
+    }
+
+    /** 이름과 이메일은 풀지 않는다. 찾는 쪽이 쓰지 않으며, 키 문제로 다른 기능까지 멈추지 않게 한다. */
+    private static Optional<User> toManager(UUID organizationId, UUID publicId, Map<String, AttributeValue> manager) {
+        return manager.containsKey("deletedAt")
+                ? Optional.empty() : Optional.of(User.managerReference(publicId, organizationId));
+    }
+
     /** @return 다른 요청이 먼저 만들었으면 null */
     private Enrollment begin(UUID externalAccountId) {
         Enrollment enrollment = new Enrollment(externalAccountId, UUID.randomUUID(), UUID.randomUUID(), null);
@@ -241,9 +269,13 @@ class DynamoExternalManagerProjectionStore implements ExternalManagerProjectionS
     }
 
     private static Map<String, AttributeValue> managerKey(Enrollment enrollment) {
+        return managerKey(enrollment.organizationId(), enrollment.publicId());
+    }
+
+    private static Map<String, AttributeValue> managerKey(UUID organizationId, UUID publicId) {
         return Map.of(
-                "pk", s(DynamoOrganizationRepository.partitionKey(enrollment.organizationId())),
-                "sk", s("MANAGER#" + enrollment.publicId()));
+                "pk", s(DynamoOrganizationRepository.partitionKey(organizationId)),
+                "sk", s("MANAGER#" + publicId));
     }
 
     private AttributeValue now() {

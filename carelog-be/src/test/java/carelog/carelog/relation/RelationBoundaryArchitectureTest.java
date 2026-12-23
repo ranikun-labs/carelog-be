@@ -25,4 +25,13 @@ class RelationBoundaryArchitectureTest {
                     .that().resideOutsideOfPackage("carelog.carelog.relation.infra..")
                     .should().dependOnClassesThat().resideInAPackage("carelog.carelog.relation.infra..")
                     .because("domain 포트에만 의존해야 저장소 구현을 교체할 수 있다");
+
+    @ArchTest
+    static final ArchRule relation_서비스는_users를_직접_읽지_않는다 =
+            noClasses()
+                    .that().resideInAnyPackage("carelog.carelog.relation.app..", "carelog.carelog.customer.app..",
+                            "carelog.carelog.customerevent.app..", "carelog.carelog.journal.app..")
+                    .and().haveSimpleNameEndingWith("ServiceImpl")
+                    .should().dependOnClassesThat().haveFullyQualifiedName("carelog.carelog.user.domain.UserRepository")
+                    .because("매니저와 고객은 저장소를 바꿀 수 있는 포트로만 찾는다");
 }

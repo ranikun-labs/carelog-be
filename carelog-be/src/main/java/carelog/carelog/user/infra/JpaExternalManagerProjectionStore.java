@@ -5,6 +5,7 @@ import carelog.carelog.user.app.projection.ExternalManagerProjectionService.Proj
 import carelog.carelog.user.app.projection.ExternalManagerProjectionStore;
 import carelog.carelog.user.domain.User;
 import carelog.carelog.user.domain.UserRepository;
+import carelog.carelog.user.domain.UserRole;
 import lombok.RequiredArgsConstructor;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -14,6 +15,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Set;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 /** PostgreSQL 구현. {@code carelog.organization.store}가 없거나 {@code jpa}일 때 쓴다. */
@@ -55,6 +58,25 @@ class JpaExternalManagerProjectionStore implements ExternalManagerProjectionStor
             if (isKnownDuplicate(conflict)) throw new ProjectionConflictException();
             throw conflict;
         }
+    }
+
+    @Override
+    public Optional<User> findManagerByAccountId(UUID organizationId, UUID accountId) {
+        Optional<User> external = users.findByExternalAccountId(accountId);
+        // 삭제된 외부 계정이 같은 ID의 로컬 계정으로 이어지지 않게 한다.
+        Optional<User> found = external.isPresent() ? external
+                : users.externalAccountExistsIncludingDeleted(accountId)
+                    ? Optional.empty() : users.findByAccountId(accountId);
+        return found.filter(user -> isManagerOf(organizationId, user));
+    }
+
+    @Override
+    public Optional<User> findManagerByPublicId(UUID organizationId, UUID publicId) {
+        return users.findByPublicId(publicId).filter(user -> isManagerOf(organizationId, user));
+    }
+
+    private static boolean isManagerOf(UUID organizationId, User user) {
+        return user.getRole() == UserRole.MANAGER && Objects.equals(user.getOrganizationId(), organizationId);
     }
 
     static boolean isKnownDuplicate(Throwable error) {
