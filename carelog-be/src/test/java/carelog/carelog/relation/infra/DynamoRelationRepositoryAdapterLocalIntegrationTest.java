@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -95,8 +96,9 @@ class DynamoRelationRepositoryAdapterLocalIntegrationTest extends RelationReposi
         when(port.findByOrganizationIdAndPublicId(any(), any())).thenAnswer(call ->
                 Optional.ofNullable(customers.get(call.<UUID>getArgument(1)))
                         .filter(customer -> customer.getOrganizationId().equals(call.getArgument(0))));
-        when(port.findAllByOrganizationId(any())).thenAnswer(call -> customers.values().stream()
-                .filter(customer -> customer.getOrganizationId().equals(call.getArgument(0))).toList());
+        when(port.findAllByOrganizationIdAndPublicIds(any(), any())).thenAnswer(call -> customers.values().stream()
+                .filter(customer -> customer.getOrganizationId().equals(call.getArgument(0)))
+                .filter(customer -> call.<Set<UUID>>getArgument(1).contains(customer.getPublicId())).toList());
         return port;
     }
 

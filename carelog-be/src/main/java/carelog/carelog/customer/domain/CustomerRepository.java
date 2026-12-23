@@ -6,6 +6,7 @@ import carelog.carelog.user.domain.User;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -35,6 +36,9 @@ public interface CustomerRepository {
     Optional<User> findByOrganizationIdAndPublicId(UUID organizationId, UUID publicId);
 
     List<User> findAllByOrganizationId(UUID organizationId);
+
+    /** 식별자로 고른 고객. 없는 고객은 결과에서 빠진다. 고르지 않은 고객은 읽지 않는다. */
+    List<User> findAllByOrganizationIdAndPublicIds(UUID organizationId, Set<UUID> publicIds);
 
     /** 이름에 text가 그대로 들어 있는 고객. 대소문자를 구분하고 특수 문자({@code %}, {@code _})도 글자로 본다. */
     List<User> findAllByOrganizationIdAndNameContaining(UUID organizationId, String text);
