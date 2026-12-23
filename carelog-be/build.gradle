@@ -166,6 +166,13 @@ tasks.register('lambdaTestTask', Test) {
     classpath = sourceSets.lambdaTest.runtimeClasspath
     dependsOn tasks.named('lambdaTestClasses')
     useJUnitPlatform()
+    // 실패 시 Spring 기동 원인(플레이스홀더 이름 등)이 전체 스택으로 로그에 남도록 한다.
+    testLogging {
+        events 'failed'
+        exceptionFormat 'full'
+        showStackTraces true
+        showCauses true
+    }
 }
 
 // Lambda 배포 zip: 클래스·리소스는 루트, 의존성 jar는 lib/. 핸들러는 StreamLambdaHandler::handleRequest.
