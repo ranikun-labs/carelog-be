@@ -96,6 +96,13 @@ public class User extends TenantBaseEntity {
         return user;
     }
 
+    /** 다른 저장소의 데이터가 담당자를 가리킬 때 쓰는 참조. {@link #customerReference}와 같은 제한이 있다. */
+    public static User managerReference(UUID publicId, UUID organizationId) {
+        User user = customerReference(publicId, organizationId);
+        user.role = UserRole.MANAGER;
+        return user;
+    }
+
     /** 저장소에 있던 값으로 고객을 다시 만든다. JPA가 아닌 고객 저장소 어댑터만 쓴다. */
     public static User restoreCustomer(
             UUID publicId, UUID organizationId, String name, String customerMemo,
