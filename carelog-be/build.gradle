@@ -160,7 +160,7 @@ dependencies {
     lambdaImplementation 'software.amazon.awssdk:secretsmanager'
 }
 
-// Lambda 시험. PR CI(lambda-pr-ci.yml)에서만 명시적으로 돈다. 기존 test·check 배선은 바꾸지 않는다.
+// Lambda 시험. PR CI(dev-release-pr-ci.yml)에서만 명시적으로 돈다. 기존 test·check 배선은 바꾸지 않는다.
 // Testcontainers PostgreSQL을 쓰므로 로컬에서는 Docker 데몬이 필요하다.
 tasks.register('lambdaTestTask', Test) {
     group = 'verification'
@@ -175,7 +175,8 @@ tasks.register('lambdaTestTask', Test) {
         exceptionFormat 'full'
         showStackTraces true
         showCauses true
-        showStandardStreams true
+        // 표준 출력은 끈다. 실패 원인은 예외 메시지와 XML 보고서에 남는다(로그 노출 최소화).
+        showStandardStreams false
     }
 }
 

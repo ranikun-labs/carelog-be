@@ -1,2 +1,5 @@
 # Lambda 전용 EnvironmentPostProcessor(RPL-638). lambda source set 산출물에만 들어가며 bootJar에는 없다.
-org.springframework.boot.env.EnvironmentPostProcessor=carelog.carelog.lambda.ProtectedValueEnvironmentPostProcessor
+# 순서: 보호값 로더(가장 먼저) → 설정 파일 로딩 → 필수 값 점검(가장 나중).
+org.springframework.boot.env.EnvironmentPostProcessor=\
+  carelog.carelog.lambda.ProtectedValueEnvironmentPostProcessor,\
+  carelog.carelog.lambda.RequiredLambdaPropertiesPostProcessor
