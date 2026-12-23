@@ -62,7 +62,7 @@ class ExternalManagerProjectionIntegrationTest {
         assertThat(service.project(external, userId, email, "Initial")).isEqualTo(first);
         assertThatThrownBy(() -> service.project(external, userId, email, "Changed"))
                 .isInstanceOf(ExternalManagerProjectionService.ProjectionConflictException.class);
-        assertThatThrownBy(() -> userService.updateUser(first.publicId(), new UserUpdateRequest("new-password", null, null), TestUserPrincipals.of(first.publicId())))
+        assertThatThrownBy(() -> userService.updateUser(first.publicId(), new UserUpdateRequest("new-password"), TestUserPrincipals.of(first.publicId())))
                 .isInstanceOf(CustomException.class);
         assertThatThrownBy(() -> service.project(UUID.randomUUID(), userId, email, "Other"))
                 .isInstanceOf(ExternalManagerProjectionService.ProjectionConflictException.class);
@@ -165,7 +165,7 @@ class ExternalManagerProjectionIntegrationTest {
     void legacyManagerStillCreatesAndListsWithinItsTenant() {
         String userId = "u" + UUID.randomUUID().toString().substring(0, 12);
         var created = userService.createManager(new ManagerCreateRequest(
-                userId, userId + "@example.test", "password123", "Legacy", ManagerType.PHYSICAL_THERAPIST, null, null));
+                userId, userId + "@example.test", "password123", "Legacy", ManagerType.PHYSICAL_THERAPIST));
         var manager = users.findByPublicId(created.publicId()).orElseThrow();
         UUID customerId = createCustomer(manager.getOrganizationId());
         UserPrincipal principal = principal(manager.getAccountId(), manager.getOrganizationId(), manager.getPublicId());

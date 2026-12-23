@@ -69,7 +69,7 @@ class ManagerRegistrationAndLoginIntegrationTest {
             String userId = "it-manager-" + UUID.randomUUID().toString().substring(0, 8);
             ManagerCreateRequest request = new ManagerCreateRequest(
                     userId, userId + "@example.com", "password123!", "통합테스트 매니저",
-                    ManagerType.PHYSICAL_THERAPIST, null, null);
+                    ManagerType.PHYSICAL_THERAPIST);
 
             UserResponse created = userService.createManager(request);
 
@@ -99,7 +99,7 @@ class ManagerRegistrationAndLoginIntegrationTest {
             String userId = "it-manager-" + UUID.randomUUID().toString().substring(0, 8);
             ManagerCreateRequest request = new ManagerCreateRequest(
                     userId, userId + "@example.com", "password123!", "통합테스트 매니저",
-                    ManagerType.PHYSICAL_THERAPIST, null, null);
+                    ManagerType.PHYSICAL_THERAPIST);
             userService.createManager(request);
 
             assertThatThrownBy(() -> authService.login(new LoginRequest(userId, "wrong-password")))
@@ -112,7 +112,7 @@ class ManagerRegistrationAndLoginIntegrationTest {
             String managerId = "it-manager-" + UUID.randomUUID().toString().substring(0, 8);
             ManagerCreateRequest managerRequest = new ManagerCreateRequest(
                     managerId, managerId + "@example.com", "password123!", "통합테스트 매니저",
-                    ManagerType.PHYSICAL_THERAPIST, null, null);
+                    ManagerType.PHYSICAL_THERAPIST);
             userService.createManager(managerRequest);
             User manager = userRepository.findByUserId(managerId).orElseThrow();
 
@@ -143,13 +143,13 @@ class ManagerRegistrationAndLoginIntegrationTest {
             String userId = "it-pwchange-" + UUID.randomUUID().toString().substring(0, 8);
             ManagerCreateRequest request = new ManagerCreateRequest(
                     userId, userId + "@example.com", "oldPassword123!", "비밀번호변경테스트",
-                    ManagerType.PHYSICAL_THERAPIST, null, null);
+                    ManagerType.PHYSICAL_THERAPIST);
             UserResponse created = userService.createManager(request);
 
             // 기존 비밀번호 로그인 성공 확인(변경 전 baseline)
             assertThat(authService.login(new LoginRequest(userId, "oldPassword123!")).accessToken()).isNotBlank();
 
-            userService.updateUser(created.publicId(), new UserUpdateRequest("newPassword456!", null, null),
+            userService.updateUser(created.publicId(), new UserUpdateRequest("newPassword456!"),
                     TestUserPrincipals.of(created.publicId()));
 
             // JWT는 초 단위 iat/exp를 담으므로, 같은 초 안에 재로그인하면 이전 로그인과 완전히 동일한 토큰
@@ -180,7 +180,7 @@ class ManagerRegistrationAndLoginIntegrationTest {
             String managerId = "it-pwchange-mgr-" + UUID.randomUUID().toString().substring(0, 8);
             ManagerCreateRequest managerRequest = new ManagerCreateRequest(
                     managerId, managerId + "@example.com", "password123!", "매니저",
-                    ManagerType.PHYSICAL_THERAPIST, null, null);
+                    ManagerType.PHYSICAL_THERAPIST);
             userService.createManager(managerRequest);
             User manager = userRepository.findByUserId(managerId).orElseThrow();
 
@@ -196,7 +196,7 @@ class ManagerRegistrationAndLoginIntegrationTest {
             long credentialCountBefore = passwordCredentialRepository.count();
 
             assertThatThrownBy(() -> userService.updateUser(
-                    customer.publicId(), new UserUpdateRequest("someNewPassword1", null, null), principal))
+                    customer.publicId(), new UserUpdateRequest("someNewPassword1"), principal))
                     .isInstanceOf(CustomException.class)
                     .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.ACCESS_DENIED);
 
