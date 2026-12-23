@@ -4,6 +4,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -40,6 +41,9 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     List<User> findAllByOrganizationIdAndRoleAndNameContaining(
             UUID organizationId, UserRole role, String name);
+
+    List<User> findAllByOrganizationIdAndRoleAndPublicIdIn(
+            UUID organizationId, UserRole role, Collection<UUID> publicIds);
 
     Optional<User> findByOrganizationIdAndRoleAndPublicId(
             UUID organizationId, UserRole role, UUID publicId);
