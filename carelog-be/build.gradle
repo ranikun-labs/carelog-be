@@ -172,6 +172,7 @@ tasks.register('lambdaTestTask', Test) {
         exceptionFormat 'full'
         showStackTraces true
         showCauses true
+        showStandardStreams true
     }
 }
 
