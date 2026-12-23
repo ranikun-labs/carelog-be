@@ -59,7 +59,7 @@ class LambdaHandlerContractTest {
     @Test
     void startsAndRefusesUnauthenticatedBusinessRequestsLikeEcs() throws Exception {
         // 첫 호출이 컨텍스트 기동을 겸한다. 인증 헤더가 없는 업무 요청은 ECS와 같은 401이어야 한다.
-        JsonNode response = invoke(event("GET", "/api/v1/users/customers", headers(), null, "203.0.113.7"));
+        JsonNode response = invoke(event("GET", "/users/customers", headers(), null, "203.0.113.7"));
         assertThat(response.get("statusCode").asInt()).isEqualTo(401);
     }
 
@@ -67,12 +67,12 @@ class LambdaHandlerContractTest {
     void customerCreateAndListKeepTheExistingContractAndUtf8() throws Exception {
         Map<String, String> manager = managerHeaders(UUID.randomUUID(), UUID.randomUUID());
         String name = "한글 고객 " + UUID.randomUUID().toString().substring(0, 8);
-        JsonNode created = invoke(event("POST", "/api/v1/users/customers", withJson(manager),
+        JsonNode created = invoke(event("POST", "/users/customers", withJson(manager),
                 "{\"displayName\":\"" + name + "\",\"customerMemo\":\"메모 한글\"}", "198.51.100.2"));
         assertThat(created.get("statusCode").asInt()).as("POST customer: %s", created.get("body")).isEqualTo(201);
         assertThat(body(created).at("/data/displayName").asText()).isEqualTo(name);
 
-        JsonNode listed = invoke(event("GET", "/api/v1/users/customers", headers(manager), null, "198.51.100.2"));
+        JsonNode listed = invoke(event("GET", "/users/customers", headers(manager), null, "198.51.100.2"));
         assertThat(listed.get("statusCode").asInt()).isEqualTo(200);
         assertThat(body(listed).get("data").toString()).contains(name);
         assertThat(TenantContext.get()).as("요청이 끝나면 TenantContext는 비어 있어야 한다").isNull();
@@ -82,13 +82,13 @@ class LambdaHandlerContractTest {
     void wrongGatewaySecretAndMissingUserAreRefusedAsBefore() throws Exception {
         Map<String, String> wrongSecret = managerHeaders(UUID.randomUUID(), UUID.randomUUID());
         wrongSecret.put("X-Gateway-Secret", "wrong");
-        JsonNode forbidden = invoke(event("GET", "/api/v1/users/customers", headers(wrongSecret), null, "198.51.100.2"));
+        JsonNode forbidden = invoke(event("GET", "/users/customers", headers(wrongSecret), null, "198.51.100.2"));
         assertThat(forbidden.get("statusCode").asInt()).isEqualTo(403);
 
         Map<String, String> noUser = new LinkedHashMap<>();
         noUser.put("X-Gateway-Secret", GATEWAY_SECRET);
         noUser.put("X-Role", "MANAGER");
-        JsonNode unauthorized = invoke(event("GET", "/api/v1/users/customers", headers(noUser), null, "198.51.100.2"));
+        JsonNode unauthorized = invoke(event("GET", "/users/customers", headers(noUser), null, "198.51.100.2"));
         assertThat(unauthorized.get("statusCode").asInt()).isEqualTo(401);
     }
 
@@ -97,22 +97,22 @@ class LambdaHandlerContractTest {
         Map<String, String> managerA = managerHeaders(UUID.randomUUID(), UUID.randomUUID());
         Map<String, String> managerB = managerHeaders(UUID.randomUUID(), UUID.randomUUID());
         String nameA = "조직A 고객 " + UUID.randomUUID();
-        JsonNode created = invoke(event("POST", "/api/v1/users/customers", withJson(managerA),
+        JsonNode created = invoke(event("POST", "/users/customers", withJson(managerA),
                 "{\"displayName\":\"" + nameA + "\"}", "198.51.100.2"));
         assertThat(created.get("statusCode").asInt()).as("POST customer A: %s", created.get("body")).isEqualTo(201);
         String publicId = body(created).at("/data/publicId").asText();
 
-        JsonNode listB = invoke(event("GET", "/api/v1/users/customers", headers(managerB), null, "198.51.100.2"));
+        JsonNode listB = invoke(event("GET", "/users/customers", headers(managerB), null, "198.51.100.2"));
         assertThat(body(listB).get("data").toString()).doesNotContain(nameA);
-        JsonNode detailB = invoke(event("GET", "/api/v1/users/customers/" + publicId, headers(managerB), null, "198.51.100.2"));
+        JsonNode detailB = invoke(event("GET", "/users/customers/" + publicId, headers(managerB), null, "198.51.100.2"));
         assertThat(detailB.get("statusCode").asInt()).isNotEqualTo(200);
         assertThat(TenantContext.get()).isNull();
     }
 
     @Test
     void internalPathsStayClosedWhateverTheSourceIp() throws Exception {
-        String claimsPath = "/api/v1/internal/identity/claims/" + UUID.randomUUID();
-        String enrollmentPath = "/api/v1/internal/v1/identity/carelog/enrollments/" + UUID.randomUUID();
+        String claimsPath = "/internal/identity/claims/" + UUID.randomUUID();
+        String enrollmentPath = "/internal/v1/identity/carelog/enrollments/" + UUID.randomUUID();
         // 127.0.0.1은 loopback 흉내, 10.x는 내부망 흉내, 203.0.113.9는 외부 주소다.
         for (String sourceIp : new String[] {"127.0.0.1", "10.0.0.5", "203.0.113.9"}) {
             JsonNode claims = invoke(event("GET", claimsPath, managerHeaders(UUID.randomUUID(), UUID.randomUUID()), null, sourceIp));
