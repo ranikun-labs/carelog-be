@@ -54,7 +54,7 @@ class UserRouteOrganizationIsolationIntegrationTest {
     // 모든 요청은 FE 없이 MockMvc로 게이트웨이 신뢰 헤더(X-Gateway-Secret 등)만 붙여 직접 호출한다(검증 e).
 
     @Test
-    @DisplayName("(a) 매니저는 자기 계정의 전화·주소·비밀번호를 변경할 수 있고 DB에 반영된다")
+    @DisplayName("(a) 매니저는 자기 비밀번호를 바꿀 수 있고, 함께 보낸 전화·주소는 무시되며 저장된 값은 그대로다")
     void manager_canUpdateOwnAccount() throws Exception {
         UUID organizationA = UUID.randomUUID();
         User managerA = saveManager(organizationA, "own-" + suffix(), "own-" + suffix() + "@example.test");
@@ -68,8 +68,8 @@ class UserRouteOrganizationIsolationIntegrationTest {
                 .andExpect(status().is2xxSuccessful());
 
         Map<String, Object> after = managerRow(managerA.getPublicId());
-        assertThat(after.get("phone_encrypted")).isEqualTo("own-phone");
-        assertThat(after.get("address_encrypted")).isEqualTo("own-address");
+        assertThat(after.get("phone_encrypted")).isEqualTo("orig-phone");
+        assertThat(after.get("address_encrypted")).isEqualTo("orig-address");
         assertThat(after.get("password")).isNotEqualTo(passwordBefore);
         assertThat(after.get("deleted_at")).isNull();
     }
@@ -194,7 +194,7 @@ class UserRouteOrganizationIsolationIntegrationTest {
     }
 
     @Test
-    @DisplayName("(g) RPL-476: 본인 계정은 이메일·userId 두 경로 모두 200으로 전체 필드를 받는다")
+    @DisplayName("(g) RPL-476: 본인 계정은 이메일·userId 두 경로 모두 200으로 받고, 저장된 전화·주소는 응답에 없다")
     void self_lookupReturnsOwnFullProfileOnBothRoutes() throws Exception {
         UUID organizationA = UUID.randomUUID();
         String suffix = suffix();
@@ -205,14 +205,15 @@ class UserRouteOrganizationIsolationIntegrationTest {
                 .andExpect(jsonPath("$.data.publicId").value(managerA.getPublicId().toString()))
                 .andExpect(jsonPath("$.data.userId").value(managerA.getUserId()))
                 .andExpect(jsonPath("$.data.email").value(managerA.getEmail()))
-                .andExpect(jsonPath("$.data.phoneEncrypted").value("010-5555-6666"))
-                .andExpect(jsonPath("$.data.addressEncrypted").value("orig-address"));
+                .andExpect(jsonPath("$.data.phoneEncrypted").doesNotExist())
+                .andExpect(jsonPath("$.data.addressEncrypted").doesNotExist());
 
         mockMvc.perform(asManager(get("/users/user-id/" + managerA.getUserId()), organizationA, managerA))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.publicId").value(managerA.getPublicId().toString()))
                 .andExpect(jsonPath("$.data.email").value(managerA.getEmail()))
-                .andExpect(jsonPath("$.data.phoneEncrypted").value("010-5555-6666"));
+                .andExpect(jsonPath("$.data.phoneEncrypted").doesNotExist())
+                .andExpect(jsonPath("$.data.addressEncrypted").doesNotExist());
     }
 
     @Test

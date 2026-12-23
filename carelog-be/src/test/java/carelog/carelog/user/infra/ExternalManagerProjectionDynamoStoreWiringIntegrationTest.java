@@ -21,6 +21,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
@@ -38,6 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -166,6 +168,35 @@ class ExternalManagerProjectionDynamoStoreWiringIntegrationTest {
         assertThatThrownBy(() -> service.project(account, "login-" + account, account + "@example.test", "담당자"))
                 .isInstanceOf(ProjectionConflictException.class);
         claims(other.externalAccountId()).andExpect(status().isOk());
+    }
+
+    @Test
+    void 수정_요청은_비밀번호면_403이고_전화와_주소는_무시한다() throws Exception {
+        Projection me = signUp("담당자");
+        Projection other = signUp("담당자");
+        String path = "/users/" + me.publicId();
+        var before = TABLES.items(LocalOrganizationTables.ORGANIZATIONS, "ORG#" + me.organizationId());
+        String contact = "{\"phoneEncrypted\": \"p\", \"addressEncrypted\": \"a\"}";
+        String password = "{\"password\": \"newPassword1!\", \"phoneEncrypted\": \"p\"}";
+
+        mockMvc.perform(as(json(patch(path), password), me)).andExpect(status().isForbidden());
+        mockMvc.perform(as(json(patch(path), contact), me)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.publicId").value(me.publicId().toString()))
+                .andExpect(jsonPath("$.data.phoneEncrypted").doesNotExist())
+                .andExpect(jsonPath("$.data.addressEncrypted").doesNotExist());
+        for (String body : List.of(password, contact)) {
+            mockMvc.perform(as(json(patch(path), body), other)).andExpect(status().isNotFound());
+        }
+        assertThat(TABLES.items(LocalOrganizationTables.ORGANIZATIONS, "ORG#" + me.organizationId())).isEqualTo(before);
+
+        mockMvc.perform(as(delete(path), me)).andExpect(status().isNoContent());
+        for (String body : List.of(password, contact)) {
+            mockMvc.perform(as(json(patch(path), body), me)).andExpect(status().isNotFound());
+        }
+    }
+
+    private static MockHttpServletRequestBuilder json(MockHttpServletRequestBuilder request, String body) {
+        return request.contentType(MediaType.APPLICATION_JSON).content(body);
     }
 
     private Projection signUp(String name) {

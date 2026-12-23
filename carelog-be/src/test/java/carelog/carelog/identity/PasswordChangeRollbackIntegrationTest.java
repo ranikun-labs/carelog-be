@@ -69,21 +69,19 @@ class PasswordChangeRollbackIntegrationTest {
         String userId = "it-pwrollback-" + UUID.randomUUID().toString().substring(0, 8);
         ManagerCreateRequest request = new ManagerCreateRequest(
                 userId, userId + "@example.com", "originalPassword1!", "롤백테스트",
-                ManagerType.PHYSICAL_THERAPIST, null, null);
+                ManagerType.PHYSICAL_THERAPIST);
         var created = userService.createManager(request);
 
         User beforeAttempt = userRepository.findByUserId(userId).orElseThrow();
         String passwordBefore = beforeAttempt.getPassword();
-        String phoneBefore = beforeAttempt.getPhoneEncrypted();
 
-        UserUpdateRequest updateRequest = new UserUpdateRequest("newPassword2!", "encrypted-phone-should-not-apply", null);
+        UserUpdateRequest updateRequest = new UserUpdateRequest("newPassword2!");
 
         assertThatThrownBy(() -> userService.updateUser(created.publicId(), updateRequest, TestUserPrincipals.of(created.publicId())))
                 .isInstanceOf(RuntimeException.class);
 
         User afterFailedAttempt = userRepository.findByUserId(userId).orElseThrow();
         assertThat(afterFailedAttempt.getPassword()).isEqualTo(passwordBefore);
-        assertThat(afterFailedAttempt.getPhoneEncrypted()).isEqualTo(phoneBefore);
         assertThat(passwordCredentialRepository.findById(afterFailedAttempt.getAccountId()))
                 .get()
                 .extracting(pc -> pc.getPasswordHash())

@@ -62,7 +62,7 @@ class OAuthExistingAccountAuthenticationIntegrationTest {
         String userId = "oauth-it-" + UUID.randomUUID().toString().substring(0, 8);
         userService.createManager(new ManagerCreateRequest(
                 userId, userId + "@example.com", "password123!", "OAuth 통합 테스트",
-                ManagerType.PHYSICAL_THERAPIST, null, null
+                ManagerType.PHYSICAL_THERAPIST
         ));
         User user = userRepository.findByUserId(userId).orElseThrow();
         externalIdentityRepository.saveAndFlush(ExternalIdentity.create(

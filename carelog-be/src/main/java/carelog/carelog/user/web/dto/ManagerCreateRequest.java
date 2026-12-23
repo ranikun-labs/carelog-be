@@ -26,8 +26,5 @@ public record ManagerCreateRequest(
 
         @Schema(description = "직군")
         @NotNull(message = "직군은 필수 입력 값입니다.")
-        ManagerType managerType,
-
-        @Schema(description = "암호화된 전화번호") String phoneEncrypted,
-        @Schema(description = "암호화된 주소") String addressEncrypted
+        ManagerType managerType
 ) {}

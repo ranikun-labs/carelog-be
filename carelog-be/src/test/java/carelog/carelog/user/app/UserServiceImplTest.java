@@ -58,9 +58,7 @@ class UserServiceImplTest {
                 "test@example.com",
                 "password123",
                 "Test User",
-                ManagerType.PHYSICAL_THERAPIST,
-                "010-1234-5678",
-                "서울특별시 테스트"
+                ManagerType.PHYSICAL_THERAPIST
         );
     }
 
@@ -197,7 +195,7 @@ class UserServiceImplTest {
         when(passwordCredentialUpdatePort.updatePassword(accountId, "newPassword123"))
                 .thenReturn(new UpdatedPasswordCredential("new-encoded-hash"));
 
-        UserUpdateRequest request = new UserUpdateRequest("newPassword123", null, null);
+        UserUpdateRequest request = new UserUpdateRequest("newPassword123");
         userService.updateUser(manager.getPublicId(), request, TestUserPrincipals.of(manager.getPublicId()));
 
         verify(passwordCredentialUpdatePort).updatePassword(accountId, "newPassword123");
@@ -212,7 +210,7 @@ class UserServiceImplTest {
         User customer = newCustomerWithoutAccount();
         when(userRepository.findByPublicId(customer.getPublicId())).thenReturn(java.util.Optional.of(customer));
 
-        UserUpdateRequest request = new UserUpdateRequest("newPassword123", null, null);
+        UserUpdateRequest request = new UserUpdateRequest("newPassword123");
         assertThatThrownBy(() -> userService.updateUser(customer.getPublicId(), request, TestUserPrincipals.of(customer.getPublicId())))
                 .isInstanceOf(CustomException.class)
                 .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.ACCESS_DENIED);
@@ -246,7 +244,7 @@ class UserServiceImplTest {
         when(passwordCredentialUpdatePort.updatePassword(any(), any()))
                 .thenThrow(new CustomException(ExceptionStatus.USER_NOT_FOUND));
 
-        UserUpdateRequest request = new UserUpdateRequest("newPassword123", null, null);
+        UserUpdateRequest request = new UserUpdateRequest("newPassword123");
 
         assertThatThrownBy(() -> userService.updateUser(manager.getPublicId(), request, TestUserPrincipals.of(manager.getPublicId())))
                 .isInstanceOf(CustomException.class)
@@ -264,7 +262,7 @@ class UserServiceImplTest {
         String originalPassword = target.getPassword();
         when(userRepository.findByPublicId(target.getPublicId())).thenReturn(java.util.Optional.of(target));
 
-        UserUpdateRequest request = new UserUpdateRequest("newPassword123", "phone", "address");
+        UserUpdateRequest request = new UserUpdateRequest("newPassword123");
         assertThatThrownBy(() -> userService.updateUser(target.getPublicId(), request, TestUserPrincipals.of(UUID.randomUUID())))
                 .isInstanceOf(CustomException.class)
                 .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.USER_NOT_FOUND);
@@ -293,7 +291,7 @@ class UserServiceImplTest {
         when(userRepository.findByPublicId(target.getPublicId())).thenReturn(java.util.Optional.of(target));
 
         assertThatThrownBy(() -> userService.updateUser(
-                target.getPublicId(), new UserUpdateRequest(null, "phone", null), null))
+                target.getPublicId(), new UserUpdateRequest(null), null))
                 .isInstanceOf(CustomException.class)
                 .hasFieldOrPropertyWithValue("exceptionStatus", ExceptionStatus.USER_NOT_FOUND);
         assertThatThrownBy(() -> userService.deleteUser(target.getPublicId(), null))
