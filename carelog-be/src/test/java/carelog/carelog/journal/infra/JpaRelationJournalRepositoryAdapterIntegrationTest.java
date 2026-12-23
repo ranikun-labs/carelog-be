@@ -55,7 +55,7 @@ class JpaRelationJournalRepositoryAdapterIntegrationTest extends RelationJournal
         userRepository.saveAndFlush(customer);
         Relation relation = Relation.create(manager, customer);
         relation.assignOrganization(organizationId);
-        return relationRepository.saveAndFlush(relation);
+        return relationRepository.createIfAbsent(relation).orElseThrow();
     }
 
     /** 서비스의 트랜잭션 + TenantAspect와 같은 방식으로 조직 필터를 걸고 커밋한다. */

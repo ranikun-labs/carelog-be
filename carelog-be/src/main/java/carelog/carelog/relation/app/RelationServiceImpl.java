@@ -46,8 +46,7 @@ public class RelationServiceImpl implements RelationService {
     @Transactional
     public RelationResponse createRelation(UUID customerPublicId, UserPrincipal userDetails) {
         User manager = resolveManager(userDetails);
-        // 빈 결과에 대한 FOR UPDATE는 잠금이 안 되므로, 이미 있는 고객 행을 먼저 잠가 같은 쌍의 생성을 직렬화한다(RPL-572).
-        User customer = userRepository.findByOrganizationIdAndRoleAndPublicIdForUpdate(
+        User customer = userRepository.findByOrganizationIdAndRoleAndPublicId(
                         userDetails.getOrganizationId(), UserRole.CUSTOMER, customerPublicId)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
 
@@ -55,13 +54,12 @@ public class RelationServiceImpl implements RelationService {
             throw new CustomException(ExceptionStatus.INVALID_USER_ROLE);
         }
 
-        relationRepository.findByManagerAndCustomerForUpdate(manager, customer)
-                .ifPresent(r -> { throw new CustomException(ExceptionStatus.RELATION_ALREADY_EXISTS); });
-
         Relation relation = Relation.create(manager, customer);
         relation.assignOrganization(userDetails.getOrganizationId());
 
-        RelationResponse response = RelationResponse.from(relationRepository.save(relation));
+        // 같은 쌍의 동시 생성은 저장소가 하나만 통과시킨다(RPL-572)
+        RelationResponse response = RelationResponse.from(relationRepository.createIfAbsent(relation)
+                .orElseThrow(() -> new CustomException(ExceptionStatus.RELATION_ALREADY_EXISTS)));
         return response;
     }
 
@@ -133,7 +131,7 @@ public class RelationServiceImpl implements RelationService {
 
         relation.updateStatus(newStatus);
 
-        RelationResponse response = RelationResponse.from(relation);
+        RelationResponse response = RelationResponse.from(relationRepository.update(relation));
         return response;
     }
 

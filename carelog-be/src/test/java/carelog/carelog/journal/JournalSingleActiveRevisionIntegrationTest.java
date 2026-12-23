@@ -140,7 +140,7 @@ class JournalSingleActiveRevisionIntegrationTest {
     private Relation saveRelation(User manager, User customer, UUID org) {
         Relation relation = Relation.create(manager, customer);
         relation.assignOrganization(org);
-        return relationRepository.saveAndFlush(relation);
+        return relationRepository.createIfAbsent(relation).orElseThrow();
     }
 
     private UUID createJournal(Manager owner, UUID relationPublicId, String privateMemo) throws Exception {
