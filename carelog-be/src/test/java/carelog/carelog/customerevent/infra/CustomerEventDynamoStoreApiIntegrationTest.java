@@ -2,10 +2,7 @@ package carelog.carelog.customerevent.infra;
 
 import carelog.carelog.CarelogApplication;
 import carelog.carelog.PostgreSqlTestContainerConfiguration;
-import carelog.carelog.common.crypto.OrganizationKeys;
-import carelog.carelog.user.domain.User;
-import carelog.carelog.user.domain.UserRepository;
-import carelog.carelog.user.domain.UserRole;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionService;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -29,6 +26,7 @@ import software.amazon.awssdk.services.dynamodb.model.ScalarAttributeType;
 
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -40,7 +38,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 저장소만 DynamoDB로 바꿔도 일정 API 동작이 같고, 고객 생성용 멱등 기록은 PostgreSQL에 남는지 확인한다.
+ * 저장소를 모두 DynamoDB로 바꿔도 일정 API 동작이 같고, PostgreSQL에 아무것도 남지 않는지 확인한다.
  * 애플리케이션을 실제 설정으로 띄우므로 어댑터·AOP·클라이언트 구성도 함께 검증된다.
  */
 @SpringBootTest(classes = CarelogApplication.class)
@@ -51,13 +49,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class CustomerEventDynamoStoreApiIntegrationTest {
 
     private static final LocalCustomerEventTable TABLE = new LocalCustomerEventTable();
-    private static final String KEY_TABLE = "carelog-organization-key-it";
     private static final UUID MANAGER_ACCOUNT = UUID.randomUUID();
 
     @Autowired private MockMvc mockMvc;
-    @Autowired private UserRepository userRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
-    @Autowired private OrganizationKeys organizationKeys;
+    @Autowired private ExternalManagerProjectionService projection;
 
     @DynamicPropertySource
     static void dynamoDbStore(DynamicPropertyRegistry registry) {
@@ -68,19 +64,22 @@ class CustomerEventDynamoStoreApiIntegrationTest {
         registry.add("carelog.customer-event.dynamodb.table-name", () -> TABLE.name);
         registry.add("carelog.customer-event.dynamodb.region", () -> "us-east-1");
         registry.add("carelog.customer-event.dynamodb.endpoint", TABLE::endpoint);
-        createKeyTable();
-        registry.add("carelog.organization-key.store", () -> "dynamodb");
-        registry.add("carelog.organization-key.dynamodb.table-name", () -> KEY_TABLE);
-        registry.add("carelog.organization-key.dynamodb.region", () -> "us-east-1");
-        registry.add("carelog.organization-key.dynamodb.endpoint", TABLE::endpoint);
+        registry.add("carelog.relation.store", () -> "dynamodb");
+        for (String store : List.of("customer", "organization", "organization-key")) {
+            createTable(store);
+            registry.add("carelog." + store + ".store", () -> "dynamodb");
+            registry.add("carelog." + store + ".dynamodb.table-name", () -> store);
+            registry.add("carelog." + store + ".dynamodb.region", () -> "us-east-1");
+            registry.add("carelog." + store + ".dynamodb.endpoint", TABLE::endpoint);
+        }
         byte[] wrappingKey = new byte[32];
         new SecureRandom().nextBytes(wrappingKey);
         registry.add("carelog.organization-key.local.wrapping-key",
                 () -> Base64.getEncoder().encodeToString(wrappingKey));
     }
 
-    private static void createKeyTable() {
-        TABLE.client.createTable(request -> request.tableName(KEY_TABLE).billingMode(BillingMode.PAY_PER_REQUEST)
+    private static void createTable(String name) {
+        TABLE.client.createTable(request -> request.tableName(name).billingMode(BillingMode.PAY_PER_REQUEST)
                 .attributeDefinitions(
                         AttributeDefinition.builder().attributeName("pk").attributeType(ScalarAttributeType.S).build(),
                         AttributeDefinition.builder().attributeName("sk").attributeType(ScalarAttributeType.S).build())
@@ -98,8 +97,7 @@ class CustomerEventDynamoStoreApiIntegrationTest {
 
     @Test
     void 일정_API가_DynamoDB_저장소에서도_같은_계약을_지킨다() throws Exception {
-        UUID org = UUID.randomUUID();
-        organizationKeys.createFirst(org);
+        UUID org = signUp();
         UUID customerId = saveCustomer(org);
         String body = """
                 {"customerId": "%s", "status": "PLANNED", "scheduledAt": "2026-08-20T10:00:00+09:00",
@@ -142,14 +140,13 @@ class CustomerEventDynamoStoreApiIntegrationTest {
     }
 
     @Test
-    void 고객_생성용_멱등_기록은_PostgreSQL에_남는다() throws Exception {
-        UUID org = UUID.randomUUID();
+    void 고객과_고객_생성용_멱등_기록도_PostgreSQL에_남지_않는다() throws Exception {
+        UUID org = signUp();
 
-        mockMvc.perform(manager(post("/users/customers"), org).header("Idempotency-Key", "k")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"displayName\": \"고객 A\"}"))
-                .andExpect(status().isCreated());
+        saveCustomer(org);
 
-        assertThat(count("idempotency_records", org)).isEqualTo(1);
+        assertThat(count("idempotency_records", org)).isZero();
+        assertThat(count("users", org)).isZero();
     }
 
     private MockHttpServletRequestBuilder create(UUID org, String key, String body) {
@@ -166,10 +163,17 @@ class CustomerEventDynamoStoreApiIntegrationTest {
                 .header("X-Public-Id", UUID.randomUUID().toString());
     }
 
-    private UUID saveCustomer(UUID org) {
-        User customer = User.builder().name("고객").role(UserRole.CUSTOMER).build();
-        customer.assignOrganization(org);
-        return userRepository.saveAndFlush(customer).getPublicId();
+    /** 조직과 조직 키는 실제 가입 경로로 만든다. */
+    private UUID signUp() {
+        UUID account = UUID.randomUUID();
+        return projection.project(account, account.toString(), account + "@example.test", "담당자").organizationId();
+    }
+
+    private UUID saveCustomer(UUID org) throws Exception {
+        return UUID.fromString(JsonPath.read(mockMvc.perform(manager(post("/users/customers"), org)
+                        .header("Idempotency-Key", "customer").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"displayName\": \"고객\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.data.publicId"));
     }
 
     private Integer count(String table, UUID org) {

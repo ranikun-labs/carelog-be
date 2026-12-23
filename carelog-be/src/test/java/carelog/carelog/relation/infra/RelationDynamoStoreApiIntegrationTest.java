@@ -178,6 +178,47 @@ class RelationDynamoStoreApiIntegrationTest {
         mockMvc.perform(as(get("/users/customers"), manager)).andExpect(status().isInternalServerError());
     }
 
+    @Test
+    void 가입_고객_일정_관계의_저장_원본에_이름과_제목과_메모가_평문으로_남지_않는다() throws Exception {
+        UUID account = UUID.randomUUID();
+        Projection manager = projection.project(account, "비밀로그인", "secret@example.test", "비밀담당자");
+        String customer = JsonPath.read(mockMvc.perform(as(post("/users/customers"), manager)
+                        .header("Idempotency-Key", "k").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"displayName\": \"비밀고객\", \"customerMemo\": \"비밀고객메모\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.data.publicId");
+        String event = JsonPath.read(mockMvc.perform(as(post("/customer-events"), manager)
+                        .header("Idempotency-Key", "k").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"customerId": "%s", "status": "PLANNED", "scheduledAt": "2026-08-20T10:00:00Z",
+                                 "descriptor": "비밀제목", "note": "비밀일정메모"}
+                                """.formatted(customer)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.data.id");
+        mockMvc.perform(create(manager, customer)).andExpect(status().isCreated());
+        // 수정 경로도 암호문으로만 저장해야 한다.
+        mockMvc.perform(as(patch("/users/customers/" + customer), manager).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"displayName\": \"비밀새이름\"}")).andExpect(status().isOk());
+        mockMvc.perform(as(patch("/customer-events/" + event), manager).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"note\": \"비밀새메모\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.descriptor").value("비밀제목"));
+
+        try (DynamoDbClient client = client(endpoint())) {
+            for (String table : List.of("customer", "customer-event", "organization")) {
+                List<Map<String, AttributeValue>> items =
+                        client.scanPaginator(scan -> scan.tableName(table)).items().stream().toList();
+                assertThat(items).filteredOn(item -> item.get("pk").s().contains(manager.organizationId().toString()))
+                        .isNotEmpty();
+                // v1은 키 없는 요청 지문이다. 이름을 추측해 맞출 수 있어 함께 막는다.
+                assertThat(items).allSatisfy(item ->
+                        assertThat(item.toString()).doesNotContain("비밀", "secret@example.test", "v1:sha256:"));
+            }
+            // 작성자는 로그인 ID가 아니라 계정 ID다.
+            assertThat(client.getItem(get -> get.tableName("customer").key(Map.of(
+                    "pk", AttributeValue.fromS("ORG#" + manager.organizationId()),
+                    "sk", AttributeValue.fromS("CUSTOMER#" + customer)))).item().get("createdBy").s())
+                    .isEqualTo(account.toString());
+        }
+    }
+
     private String createCustomer(Projection manager, String key) throws Exception {
         return JsonPath.read(mockMvc.perform(as(post("/users/customers"), manager)
                         .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)

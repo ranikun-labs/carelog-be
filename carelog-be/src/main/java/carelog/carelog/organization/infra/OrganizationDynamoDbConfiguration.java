@@ -1,5 +1,6 @@
 package carelog.carelog.organization.infra;
 
+import carelog.carelog.common.dynamodb.DynamoStoreGroup;
 import carelog.carelog.common.dynamodb.GuardedDynamoDbClientFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -13,7 +14,7 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
  * local·test 이외 프로필에서는 시작을 실패시킨다({@link GuardedDynamoDbClientFactory}). 표는 여기서 만들지 않는다.
  *
  * <p>조직 항목과 매니저는 한 트랜잭션으로 쓰므로 설정과 표가 하나다.
- * 조직 키 보관({@code carelog.organization-key.store=dynamodb})도 함께 켜야 하며, 켜지 않으면 시작하지 않는다.
+ * {@link DynamoStoreGroup}의 저장소와 함께 켜야 시작한다.
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "carelog.organization", name = "store", havingValue = "dynamodb")
@@ -29,6 +30,7 @@ public class OrganizationDynamoDbConfiguration {
             @Value("${carelog.organization.dynamodb.endpoint:}") String endpoint,
             @Value("${carelog.organization.dynamodb.table-name:}") String tableName
     ) {
+        DynamoStoreGroup.requireAllEnabled(environment);
         return GuardedDynamoDbClientFactory.create(environment, "조직", region, endpoint, tableName);
     }
 }
