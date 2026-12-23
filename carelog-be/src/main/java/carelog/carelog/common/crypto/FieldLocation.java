@@ -24,7 +24,7 @@ public final class FieldLocation {
         this.kind = kind;
     }
 
-    /** 상위 항목이 없는 종류(고객)의 자리. */
+    /** 상위 항목이 없는 종류(고객, 매니저)의 자리. */
     public static FieldLocation topLevel(UUID organizationId, UUID rowPublicId, FieldKind kind) {
         if (kind.owner() != Owner.NONE) {
             throw new IllegalArgumentException("상위 항목이 필요한 필드다: " + kind);

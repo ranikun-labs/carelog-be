@@ -12,7 +12,10 @@ public enum FieldKind {
     CUSTOMER_EVENT_NOTE("customer-event", "note", Owner.CUSTOMER),
     JOURNAL_TITLE("journal", "title", Owner.RELATION),
     JOURNAL_CASE_DATA("journal", "caseData", Owner.RELATION),
-    JOURNAL_PRIVATE_DATA("journal", "privateData", Owner.RELATION);
+    JOURNAL_PRIVATE_DATA("journal", "privateData", Owner.RELATION),
+    MANAGER_NAME("manager", "name", Owner.NONE),
+    MANAGER_EMAIL("manager", "email", Owner.NONE),
+    MANAGER_ENROLLMENT_RECEIPT("manager", "enrollmentReceipt", Owner.NONE);
 
     /** 행이 속한 상위 항목의 종류. 생성 뒤 바뀌지 않는 연결만 쓴다. */
     enum Owner {
