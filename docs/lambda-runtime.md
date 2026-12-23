@@ -33,6 +33,11 @@ DB 연결의 `sslmode`는 `verify-full`로 고정이다. 환경 변수로 끌 �
 ### 비밀 주입 계약 (`APP_PROTECTED_VALUE_REFS`, RPL-638)
 - 형식: JSON 객체. 키는 Spring 속성 이름, 값은 `<Secret ARN>` 또는 `<Secret ARN>#<JSON 키>`(비밀이 JSON 문서이고 그중 한 키만 쓸 때).
 - 같은 ARN은 한 번만 조회한다. 값은 최우선 속성 소스가 되어 같은 이름의 환경 변수보다 이긴다.
+- SSM Parameter Store 참조(RPL-636): `arn:aws:ssm:<리전>:<계정 12자리>:parameter/ranikun/<env>/<service>/<key>`. `#key`는 허용하지 않는다(값 하나당 파라미터 하나).
+  - 같은 리전의 참조를 `GetParameters`(WithDecryption)로 묶어 한 번에 최대 10개씩 읽는다. 응답은 요청 순서가 아니므로 이름으로 짝짓는다.
+  - 기동 실패: 누락, `InvalidParameters`, 응답 ARN이 요청과 다름, 빈 값, `PLACEHOLDER`로 시작하거나 `REPLACE_ME`인 값, `SecureString`이 아닌 형식.
+  - Secrets Manager와 SSM은 전체 5초 예산과 호출당 3초 상한을 함께 쓴다.
+  - 엔드포인트는 코드에 고정하지 않는다. IPv6·듀얼스택은 SDK 표준 설정(`AWS_USE_DUALSTACK_ENDPOINT`)을 따른다.
 - 실패(형식 오류, 잘못된 ARN, 빈 값, JSON 키 없음, 권한 거부, 시간 초과)는 기동을 멈춘다. 오류 메시지에는 속성 이름과 예외 종류만 남는다. 값, ARN, JSON 키, 응답 본문, SDK 메시지는 남기지 않는다.
 - 제한: 비밀 조회 전체 5초. 호출 하나는 남은 시간과 3초 중 짧은 쪽으로 자른다. 재시도는 SDK 기본 정책을 쓰며 같은 상한 안에서 돈다.
 - 필수 값이 이 계약으로도 환경 변수로도 없으면 `${...}` placeholder 때문에 기동이 실패한다.

@@ -158,6 +158,8 @@ dependencies {
     // 비밀 로딩(RPL-638): Lambda 전용. 기본 bootJar·main classpath에는 들어가지 않는다.
     lambdaImplementation platform('software.amazon.awssdk:bom:2.60.3')
     lambdaImplementation 'software.amazon.awssdk:secretsmanager'
+    // SSM Parameter Store 참조(RPL-636). 역시 lambda 전용이며 bootJar·main classpath에는 들어가지 않는다.
+    lambdaImplementation 'software.amazon.awssdk:ssm'
 }
 
 // Lambda 시험. PR CI(dev-release-pr-ci.yml)에서만 명시적으로 돈다. 기존 test·check 배선은 바꾸지 않는다.
