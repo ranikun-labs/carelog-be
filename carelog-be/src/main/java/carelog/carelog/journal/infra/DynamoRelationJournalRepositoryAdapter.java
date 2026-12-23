@@ -213,6 +213,7 @@ class DynamoRelationJournalRepositoryAdapter implements RelationJournalRepositor
 
     /** 암호화와 크기 확인까지 마친 저장할 항목. 재시도에도 이 항목을 그대로 쓴다. */
     private Map<String, AttributeValue> newItem(RelationJournal journal) {
+        journal.requireNew();
         OffsetDateTime now = JournalDynamoMapper.utcMicros(OffsetDateTime.now(clock));
         String auditor = auditorAware.getCurrentAuditor().orElse(SYSTEM);
         journal.recordAudit(now, now, auditor, auditor);

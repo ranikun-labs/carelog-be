@@ -4,6 +4,7 @@ import carelog.carelog.CarelogApplication;
 import carelog.carelog.PostgreSqlTestContainerConfiguration;
 import carelog.carelog.common.config.TenantContext;
 import carelog.carelog.journal.domain.JournalStatus;
+import carelog.carelog.journal.domain.JournalTemplate;
 import carelog.carelog.journal.domain.RelationJournal;
 import carelog.carelog.journal.domain.RelationJournalRepository;
 import carelog.carelog.relation.domain.Relation;
@@ -18,10 +19,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.LocalDate;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -38,6 +42,7 @@ class JpaRelationJournalRepositoryAdapterIntegrationTest extends RelationJournal
     @Autowired private UserRepository userRepository;
     @Autowired private RelationRepository relationRepository;
     @Autowired private EntityManager entityManager;
+    @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private PlatformTransactionManager transactionManager;
 
     @Override
@@ -71,6 +76,34 @@ class JpaRelationJournalRepositoryAdapterIntegrationTest extends RelationJournal
         } finally {
             TenantContext.clear();
         }
+    }
+
+    @Test
+    void 템플릿_참조를_가진_일지는_저장되지_않고_템플릿도_생기지_않는다() {
+        UUID org = UUID.randomUUID();
+        Relation relation = newRelation(org);
+        RelationJournal journal = RelationJournal.create(relation, JournalTemplate.reference(UUID.randomUUID(), org),
+                "제목", LocalDate.of(2026, 12, 1), Map.of(), null);
+        journal.assignOrganization(org);
+
+        assertThatThrownBy(() -> inOrganization(org, () -> repository.save(journal))).isInstanceOf(RuntimeException.class);
+
+        assertThat(list(org, relation, JournalStatus.ACTIVE)).isEmpty();
+    }
+
+    @Test
+    void 이전_개정본의_행을_찾지_못하면_공개_ID는_비고_숫자_ID는_남으며_이력은_거기서_끝난다() {
+        UUID org = UUID.randomUUID();
+        Relation relation = newRelation(org);
+        RelationJournal v1 = saveJournal(relation, org, "v1");
+        RelationJournal v2 = replace(org, v1.getPublicId(), relation, "v2").orElseThrow();
+        jdbcTemplate.update("DELETE FROM relation_journals WHERE public_id = ?", v1.getPublicId());
+
+        RelationJournal read = find(org, v2.getPublicId(), relation, JournalStatus.ACTIVE).orElseThrow();
+
+        assertThat(read.getPreviousPublicId()).isNull();
+        assertThat(read.getPreviousId()).isEqualTo(v1.getId());
+        assertThat(inOrganization(org, () -> repository.findPreviousRevision(read))).isEmpty();
     }
 
     @Test

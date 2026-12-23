@@ -69,6 +69,17 @@ public abstract class JournalTemplateRepositoryContractTest {
     }
 
     @Test
+    void 공개_ID만_가진_참조는_상태를_바꿔도_저장할_수_없다() {
+        UUID organizationId = UUID.randomUUID();
+        enterOrganization(organizationId);
+        JournalTemplate reference = JournalTemplate.reference(UUID.randomUUID(), organizationId);
+        reference.deactivate();
+
+        assertThatThrownBy(() -> repository().save(reference))
+                .hasStackTraceContaining("템플릿 참조는 저장할 수 없다");
+    }
+
+    @Test
     void 존재하지_않는_publicId는_빈_결과를_반환한다() {
         enterOrganization(UUID.randomUUID());
 

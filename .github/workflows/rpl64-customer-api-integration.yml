@@ -144,6 +144,7 @@ jobs:
               "carelog.carelog.journal.infra.JpaRelationJournalRepositoryAdapterIntegrationTest",
               "carelog.carelog.journal.infra.JpaRelationJournalRepositoryAdapterTest",
               "carelog.carelog.journal.RelationJournalBoundaryArchitectureTest",
+              "carelog.carelog.journal.RelationJournalTest",
               "carelog.carelog.journal.JournalRelationOwnershipIntegrationTest",
               "carelog.carelog.journal.JournalSingleActiveRevisionIntegrationTest",
               "carelog.carelog.relation.RelationConcurrentCreateIntegrationTest",
