@@ -14,7 +14,7 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
  *
  * <p>조직 키 보관({@code carelog.organization-key.store=dynamodb})이 함께 켜져 있어야 시작한다.
  * PostgreSQL의 일정은 PostgreSQL의 고객 행을 참조하므로, 일정 저장소도 DynamoDB일 때만 시작한다.
- * 관계도 같은 이유로 고객 행이 필요하다. 관계 저장소를 옮기기 전에는 이 설정에서 관계와 일지를 쓸 수 없다.
+ * 관계도 같은 이유로 {@code carelog.relation.store=dynamodb}일 때만 쓸 수 있다. 일지는 아직 쓸 수 없다.
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "carelog.customer", name = "store", havingValue = "dynamodb")
