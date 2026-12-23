@@ -217,6 +217,42 @@ class DynamoExternalManagerProjectionStoreLocalIntegrationTest {
         assertThat(tables.items(KEYS, orgPk(projection))).hasSize(1);
     }
 
+    /** 교체는 앱이 하지 않으므로, 운영 역할이 새 키로 바꾼 상태를 만든 뒤 첫 키만 없앤다. */
+    @Test
+    void 교체된_뒤_첫_키만_사라지면_가입_재시도가_새_키를_만들지_않고_멈춘다() {
+        fault.arm("transactWriteItems", 2, false);
+        assertThatThrownBy(this::project).isInstanceOf(SdkClientException.class);
+        UUID organizationId = UUID.fromString(enrollment().get("organizationId").s());
+        String organizationPk = "ORG#" + organizationId;
+        List<Map<String, AttributeValue>> first = tables.items(KEYS, organizationPk);
+        first.forEach(key -> tables.delete(KEYS, key));
+        String rotated = bean(OrganizationKeys.class).createFirst(organizationId).keyId().value();
+        restartServer();
+
+        assertKeyFailure(OrganizationKeyException.Reason.KEY_NOT_FOUND);
+        assertThat(tables.items(KEYS, organizationPk)).extracting(key -> key.get("sk").s())
+                .containsExactly("ACTIVE", "KEY#" + rotated);
+        assertThat(enrollment()).doesNotContainKey("receipt");
+
+        // 첫 키를 되살리면 교체된 키로 가입을 이어 간다
+        first.stream().filter(key -> !key.get("sk").s().equals("ACTIVE"))
+                .forEach(key -> tables.change(KEYS, key, "wrappedKey", key.get("wrappedKey").s()));
+        Projection projection = project();
+        assertThat(FieldCipher.keyIdOf(enrollment().get("receipt").s()).value()).isEqualTo(rotated);
+        assertThat(project()).isEqualTo(projection);
+    }
+
+    @Test
+    void 가입을_마치고_교체된_뒤_첫_키만_사라지면_재전송도_실패한다() {
+        Projection projection = project();
+        tables.items(KEYS, orgPk(projection)).forEach(key -> tables.delete(KEYS, key));
+        bean(OrganizationKeys.class).createFirst(projection.organizationId());
+        restartServer();
+
+        assertKeyFailure(OrganizationKeyException.Reason.KEY_NOT_FOUND);
+        assertThat(tables.items(KEYS, orgPk(projection))).hasSize(2);
+    }
+
     @Test
     void 가입을_마친_조직에_첫_키_기록이나_조직_항목이_없으면_키를_만들지_않고_멈춘다() {
         Projection projection = project();
