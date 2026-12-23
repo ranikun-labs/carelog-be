@@ -30,10 +30,9 @@ class StorageModeGuardTest {
     }
 
     @Test
-    void 확인하는_저장소는_여섯_개와_일지다() {
-        assertThat(STORES).containsExactly(
-                "organization-key", "organization", "customer", "relation", "customer-event", "journal-template");
-        assertThat(StorageModeGuard.JPA_ONLY_STORES).containsExactly("journal");
+    void 확인하는_저장소는_일지를_포함해_일곱_개다() {
+        assertThat(STORES).containsExactly("organization-key", "organization", "customer", "relation",
+                "customer-event", "journal-template", "journal");
     }
 
     @Test
@@ -45,14 +44,36 @@ class StorageModeGuardTest {
     }
 
     @Test
-    void 설정이_없으면_켠_저장소가_있어도_막지_않고_테이블과_주소는_남기지_않는다(CapturedOutput output) {
-        runner.withPropertyValues(
-                        "carelog.journal-template.store=dynamodb",
-                        "carelog.journal-template.dynamodb.table-name=hidden-table",
-                        "carelog.journal-template.dynamodb.endpoint=http://hidden-endpoint")
-                .run(context -> assertThat(context).hasNotFailed());
+    void 모두_켜면_설정이_없거나_dynamodb일_때_시작하고_일지도_실제_설정대로_남긴다(CapturedOutput output) {
+        for (String mode : List.of("unrelated=1", "carelog.storage.mode=dynamodb")) {
+            runner.withPropertyValues(allEnabled()).withPropertyValues(mode,
+                            "carelog.journal.dynamodb.table-name=hidden-table",
+                            "carelog.journal.dynamodb.endpoint=http://hidden-endpoint")
+                    .run(context -> assertThat(context).hasNotFailed());
+        }
 
-        assertThat(output).contains("journal-template=dynamodb").doesNotContain("hidden-");
+        String stores = "저장소 organization-key=dynamodb, organization=dynamodb, customer=dynamodb, relation=dynamodb, "
+                + "customer-event=dynamodb, journal-template=dynamodb, journal=dynamodb (carelog.storage.mode=";
+        assertThat(output).contains(stores + "없음)", stores + "dynamodb)").doesNotContain("hidden-", "=jpa");
+    }
+
+    @ParameterizedTest
+    @FieldSource("STORES")
+    void 설정이_없어도_일부만_켜져_있으면_시작하지_않는다(String store) {
+        for (String value : List.of("jpa", "typo")) {
+            runner.withPropertyValues(allEnabled()).withPropertyValues("carelog." + store + ".store=" + value)
+                    .run(context -> assertThat(context).getFailure().rootCause()
+                            .hasMessageContaining("일부 저장소만").hasMessageEndingWith("[" + store + "]"));
+        }
+        for (String value : List.of("dynamodb", "DynamoDB", "typo")) {
+            runner.withPropertyValues("carelog." + store + ".store=" + value)
+                    .run(context -> assertThat(context).getFailure().rootCause()
+                            .hasMessageContaining("일부 저장소만"));
+        }
+    }
+
+    private static String[] allEnabled() {
+        return STORES.stream().map(store -> "carelog." + store + ".store=dynamodb").toArray(String[]::new);
     }
 
     @Test
@@ -87,17 +108,6 @@ class StorageModeGuardTest {
         runner.withPropertyValues("carelog.storage.mode=dynamodb")
                 .run(context -> assertThat(context).getFailure().rootCause()
                         .hasMessageContaining("켜지 않은 저장소").hasMessageEndingWith(STORES.toString()));
-    }
-
-    @Test
-    void 일지_구현이_없는_동안에는_모두_켜도_dynamodb로_시작하지_않는다() {
-        String[] all = STORES.stream().map(store -> "carelog." + store + ".store=dynamodb").toArray(String[]::new);
-
-        for (String journal : List.of("unrelated=1", "carelog.journal.store=dynamodb")) {
-            runner.withPropertyValues(all).withPropertyValues("carelog.storage.mode=dynamodb", journal)
-                    .run(context -> assertThat(context).getFailure().rootCause()
-                            .hasMessageContaining("구현이 없는 저장소").hasMessageEndingWith("[journal]"));
-        }
     }
 
     @ParameterizedTest

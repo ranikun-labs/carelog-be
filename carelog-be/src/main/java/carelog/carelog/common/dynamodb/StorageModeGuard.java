@@ -10,12 +10,12 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * 저장소 설정이 {@code carelog.storage.mode}와 다르면 애플리케이션을 시작하지 않는다.
+ * 저장소 설정이 {@code carelog.storage.mode}와 다르거나 일부 저장소만 켜져 있으면 애플리케이션을 시작하지 않는다.
  *
  * <ul>
- *   <li>{@code dynamodb}: 모든 저장소가 DynamoDB여야 한다. DynamoDB 구현이 없는 저장소가 하나라도 있으면 시작하지 않는다.</li>
+ *   <li>{@code dynamodb}: 모든 저장소가 DynamoDB여야 한다.</li>
  *   <li>{@code jpa}: DynamoDB로 켠 저장소가 없어야 한다.</li>
- *   <li>설정이 없으면 검사하지 않는다. 다른 값이면 시작하지 않는다.</li>
+ *   <li>설정이 없으면 모든 저장소가 같은 쪽이어야 한다. 다른 값이면 시작하지 않는다.</li>
  * </ul>
  *
  * <p>{@link DynamoStoreGroup}은 켠 저장소가 있을 때만 확인한다. 이 검사는 아무것도 켜지 않아도 항상 실행한다.
@@ -27,29 +27,32 @@ import java.util.stream.Stream;
 class StorageModeGuard {
 
     static final String MODE = "carelog.storage.mode";
-    static final List<String> STORES =
-            Stream.concat(DynamoStoreGroup.STORES.stream(), Stream.of("journal-template")).toList();
-    /** DynamoDB 구현이 없어 항상 PostgreSQL을 쓰는 저장소. 구현하면 {@link #STORES}로 옮긴다. */
-    static final List<String> JPA_ONLY_STORES = List.of("journal");
+    static final List<String> STORES = DynamoStoreGroup.STORES;
 
     private static final String JPA = "jpa";
     private static final String DYNAMODB = "dynamodb";
 
     StorageModeGuard(Environment environment) {
         String mode = environment.getProperty(MODE);
-        if (mode != null) {
+        if (mode == null) {
+            requireNotMixed(environment);
+        } else {
             requireMatching(mode, environment);
         }
         log.info("저장소 {} ({}={})", describe(environment), MODE, mode == null ? "없음" : mode);
     }
 
+    private static void requireNotMixed(Environment environment) {
+        List<String> notEnabled = storesExcept(DYNAMODB, environment);
+        if (!notEnabled.isEmpty() && !storesExcept(JPA, environment).isEmpty()) {
+            throw new IllegalStateException("일부 저장소만 DynamoDB로 켤 수 없다. DynamoDB로 켜지 않은 저장소: " + notEnabled);
+        }
+    }
+
     private static void requireMatching(String mode, Environment environment) {
         switch (mode) {
             case JPA -> refuseIfAny(storesExcept(JPA, environment), "jpa가 아닌 저장소");
-            case DYNAMODB -> {
-                refuseIfAny(storesExcept(DYNAMODB, environment), "DynamoDB로 켜지 않은 저장소");
-                refuseIfAny(JPA_ONLY_STORES, "DynamoDB 구현이 없는 저장소");
-            }
+            case DYNAMODB -> refuseIfAny(storesExcept(DYNAMODB, environment), "DynamoDB로 켜지 않은 저장소");
             // 잘못 넣은 값이 비밀값일 수도 있어 문구에 담지 않는다.
             default -> throw new IllegalStateException(MODE + "는 jpa 또는 dynamodb여야 한다");
         }
@@ -66,9 +69,7 @@ class StorageModeGuard {
     }
 
     private static String describe(Environment environment) {
-        return Stream.concat(
-                        STORES.stream().map(store -> store + "=" + kindOf(store, environment)),
-                        JPA_ONLY_STORES.stream().map(store -> store + "=" + JPA))
+        return STORES.stream().map(store -> store + "=" + kindOf(store, environment))
                 .collect(Collectors.joining(", "));
     }
 

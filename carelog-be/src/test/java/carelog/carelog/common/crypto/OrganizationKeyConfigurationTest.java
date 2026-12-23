@@ -35,6 +35,8 @@ class OrganizationKeyConfigurationTest {
             "carelog.customer.store=dynamodb",
             "carelog.relation.store=dynamodb",
             "carelog.customer-event.store=dynamodb",
+            "carelog.journal.store=dynamodb",
+            "carelog.journal-template.store=dynamodb",
             "carelog.organization-key.dynamodb.table-name=carelog-organization-key-test",
             "carelog.organization-key.dynamodb.region=ap-northeast-2",
             "carelog.organization-key.dynamodb.endpoint=http://localhost:8000",
@@ -97,6 +99,8 @@ class OrganizationKeyConfigurationTest {
                 "carelog.customer.store=dynamodb",
                 "carelog.relation.store=dynamodb",
                 "carelog.customer-event.store=dynamodb",
+                "carelog.journal.store=dynamodb",
+                "carelog.journal-template.store=dynamodb",
                 "carelog.organization-key.dynamodb.table-name=t",
                 "carelog.organization-key.dynamodb.region=ap-northeast-2",
                 "carelog.organization-key.dynamodb.endpoint=http://localhost:8000"
