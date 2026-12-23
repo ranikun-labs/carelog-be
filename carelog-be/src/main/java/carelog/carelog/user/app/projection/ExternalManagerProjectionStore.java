@@ -52,6 +52,9 @@ public interface ExternalManagerProjectionStore {
      */
     Optional<User> findOwnProfileByEmail(Requester requester, String email);
 
+    /** 공개 ID가 본인 것일 때만 본인 정보를 돌려준다. 나머지는 {@link #findOwnProfileByEmail}과 같다. */
+    Optional<User> findOwnProfile(Requester requester, UUID publicId);
+
     /** 본인 계정을 논리 삭제한다. 이미 탈퇴했거나 본인이 아니면 {@link Withdrawal#NOT_FOUND}다. */
     Withdrawal withdraw(Requester requester, UUID publicId);
 

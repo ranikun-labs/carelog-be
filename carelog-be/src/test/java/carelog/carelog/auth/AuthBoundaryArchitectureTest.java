@@ -2,13 +2,16 @@ package carelog.carelog.auth;
 
 import carelog.carelog.auth.domain.Product;
 import carelog.carelog.auth.domain.ProductClientChannel;
+import carelog.carelog.user.domain.UserRepository;
 import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
 import com.tngtech.archunit.lang.SimpleConditionEvent;
+import org.springframework.security.core.userdetails.UserDetailsService;
 
 import java.util.Set;
 
@@ -19,8 +22,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
  * Auth 내부 경계(Identity Port 분리, 544fc7a) 를 회귀로부터 고정하는 Architecture Test.
  *
  * <p>제품 동작이 아니라 <b>의존 방향</b>만 검증한다. 이번 경계에서 실제로 필요한 최소 규칙만 두고,
- * 전체 Repository/Entity 접근을 과도하게 막지 않는다. (예: {@code CustomUserDetailsService}는
- * CRM({@code user.domain})에 의존하는 것이 정당한 보안 브릿지이므로 규칙 대상이 아니다.)
+ * 전체 Repository/Entity 접근을 과도하게 막지 않는다. 매니저 조회만 저장소 포트로 제한한다.
  *
  * <p>패키지 기준:
  * <ul>
@@ -33,7 +35,8 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
  * Gateway 전용 구현체는 이 저장소에 없다(carelog-gateway 모듈 삭제됨, 실제 Gateway는 platform-services).
  * be 클래스패스에 없으므로 구조적으로 의존 자체가 불가능하다 → 별도 규칙을 두지 않는다.
  */
-@AnalyzeClasses(packages = "carelog.carelog")
+// 통합 시험은 자료를 준비하려고 저장소를 직접 쓰므로 운영 코드만 본다.
+@AnalyzeClasses(packages = "carelog.carelog", importOptions = ImportOption.DoNotIncludeTests.class)
 class AuthBoundaryArchitectureTest {
 
     private static final String AUTH_DOMAIN_PACKAGE = "carelog.carelog.auth.domain";
@@ -60,6 +63,21 @@ class AuthBoundaryArchitectureTest {
                             "carelog.carelog.auth.domain.."        // 구체 Persistence(RefreshToken/Repository)
                     )
                     .because("AuthServiceImpl은 승인된 내부 Port로만 CRM/세션/자격증명에 접근해야 한다");
+
+    /** 규칙 1-1 — auth는 매니저를 저장소 포트로만 찾는다. */
+    @ArchTest
+    static final ArchRule auth는_UserRepository에_의존하지_않는다 =
+            noClasses()
+                    .that().resideInAPackage("carelog.carelog.auth..")
+                    .should().dependOnClassesThat().areAssignableTo(UserRepository.class)
+                    .because("매니저 조회는 ExternalManagerProjectionStore를 거쳐야 한다");
+
+    /** 규칙 1-2 — 비밀번호 로그인은 CredentialPort로만 처리한다. */
+    @ArchTest
+    static final ArchRule UserDetailsService를_구현하지_않는다 =
+            noClasses()
+                    .should().beAssignableTo(UserDetailsService.class)
+                    .because("자격증명을 확인하는 경로는 CredentialPort 하나여야 한다");
 
     /**
      * 규칙 2 — Port 인터페이스는 구현 세부 타입을 경계 밖으로 노출하면 안 된다.

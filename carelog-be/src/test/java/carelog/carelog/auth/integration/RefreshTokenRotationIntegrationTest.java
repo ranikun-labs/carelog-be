@@ -62,7 +62,7 @@ class RefreshTokenRotationIntegrationTest {
         String userId = prefix + "-" + UUID.randomUUID().toString().substring(0, 8);
         userService.createManager(new ManagerCreateRequest(
                 userId, userId + "@example.com", PASSWORD, "RPL-452 테스트",
-                ManagerType.PHYSICAL_THERAPIST, null, null));
+                ManagerType.PHYSICAL_THERAPIST));
         User user = userRepository.findByUserId(userId).orElseThrow();
         loginUserId = userId;
         return user.getAccountId();

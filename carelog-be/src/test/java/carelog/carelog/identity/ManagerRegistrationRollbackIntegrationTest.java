@@ -64,7 +64,7 @@ class ManagerRegistrationRollbackIntegrationTest {
         String userId = "it-rollback-" + UUID.randomUUID().toString().substring(0, 8);
         ManagerCreateRequest request = new ManagerCreateRequest(
                 userId, userId + "@example.com", "password123!", "롤백테스트",
-                ManagerType.PHYSICAL_THERAPIST, null, null);
+                ManagerType.PHYSICAL_THERAPIST);
 
         assertThatThrownBy(() -> userService.createManager(request))
                 .isInstanceOf(RuntimeException.class);

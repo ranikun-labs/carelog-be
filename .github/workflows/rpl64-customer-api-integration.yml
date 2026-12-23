@@ -126,6 +126,8 @@ jobs:
               "carelog.carelog.auth.app.RefreshTokenHardeningTest",
               "carelog.carelog.auth.app.adapter.LegacyTokenSessionAdapterTest",
               "carelog.carelog.auth.app.AuthServiceImplCharacterizationTest",
+              "carelog.carelog.auth.NoDefaultLoginUserIntegrationTest",
+              "carelog.carelog.auth.AuthBoundaryArchitectureTest",
               "carelog.carelog.auth.integration.OAuthExistingAccountAuthenticationIntegrationTest",
               "carelog.carelog.migration.RefreshTokenExpandMigrationTest",
               # RPL-566: 진료 기록 템플릿 저장소 포트 계약·어댑터 통합·경계 규칙의 실행 증거(0건·skipped는 실패)
@@ -173,6 +175,7 @@ jobs:
               # RPL-606: 조직·매니저 저장소와 로그인 조회, 본인 조회·탈퇴의 실행 증거
               "carelog.carelog.organization.infra.OrganizationDynamoDbConfigurationTest",
               "carelog.carelog.user.SignInLookupArchitectureTest",
+              "carelog.carelog.user.ManagerContactRemovalIntegrationTest",
               "carelog.carelog.user.app.projection.ExternalManagerProjectionIntegrationTest",
               "carelog.carelog.user.infra.DynamoExternalManagerProjectionStoreLocalIntegrationTest",
               "carelog.carelog.user.infra.DynamoManagerLookupLocalIntegrationTest",

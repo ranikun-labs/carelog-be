@@ -103,20 +103,20 @@ abstract class ManagerLookupContractTest {
                 .satisfies(user -> assertThat(user.getUserId()).isEqualTo(login(manager)));
         for (Optional<User> found : List.of(
                 store().findOwnProfileByUserId(self(manager), login(manager)),
-                store().findOwnProfileByEmail(self(manager), email(manager)))) {
+                store().findOwnProfileByEmail(self(manager), email(manager)),
+                store().findOwnProfile(self(manager), manager.publicId()))) {
             assertThat(found).get().satisfies(user -> {
                 assertThat(user.getPublicId()).isEqualTo(manager.publicId());
                 assertThat(user.getEmail()).isEqualTo(email(manager));
                 assertThat(user.getName()).isEqualTo("담당자");
                 assertThat(user.getRole()).isEqualTo(UserRole.MANAGER);
                 assertThat(user.getManagerType()).isEqualTo(ManagerType.PHYSICAL_THERAPIST);
-                assertThat(user.getPhoneEncrypted()).isNull();
-                assertThat(user.getAddressEncrypted()).isNull();
             });
         }
         for (Requester stranger : List.of(self(other), new Requester(null, null, null))) {
             assertThat(store().findOwnProfileByUserId(stranger, login(manager))).isEmpty();
             assertThat(store().findOwnProfileByEmail(stranger, email(manager))).isEmpty();
+            assertThat(store().findOwnProfile(stranger, manager.publicId())).isEmpty();
         }
         // 대소문자까지 같아야 한다
         assertThat(store().findOwnProfileByUserId(self(manager), login(manager).toUpperCase())).isEmpty();
@@ -139,6 +139,7 @@ abstract class ManagerLookupContractTest {
 
         assertThat(store().findOwnProfileByUserId(self(manager), login(manager))).isEmpty();
         assertThat(store().findOwnProfileByEmail(self(manager), email(manager))).isEmpty();
+        assertThat(store().findOwnProfile(self(manager), manager.publicId())).isEmpty();
         assertThat(forSignIn(manager.externalAccountId())).isEmpty();
         assertThat(byAccount(manager.organizationId(), manager.externalAccountId())).isEmpty();
         assertThatThrownBy(() -> store().project(

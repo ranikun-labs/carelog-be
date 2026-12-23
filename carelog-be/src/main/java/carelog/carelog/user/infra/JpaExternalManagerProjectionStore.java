@@ -93,6 +93,11 @@ public class JpaExternalManagerProjectionStore implements ExternalManagerProject
     }
 
     @Override
+    public Optional<User> findOwnProfile(Requester requester, UUID publicId) {
+        return users.findByPublicId(publicId).filter(user -> isSelf(requester, user));
+    }
+
+    @Override
     public Withdrawal withdraw(Requester requester, UUID publicId) {
         Optional<User> target = users.findByPublicId(publicId);
         if (target.isPresent() && target.get().getRole() == UserRole.CUSTOMER) {
