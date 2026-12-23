@@ -7,8 +7,8 @@ package carelog.carelog.common.crypto;
 public class OrganizationKeyException extends RuntimeException {
 
     public enum Reason {
-        /** 이 조직에는 키 항목이 하나도 없다. */
-        NEVER_CREATED,
+        /** 이 조직의 항목이 하나도 없다. 만든 적이 없는지 모두 사라졌는지는 이 표만으로 알 수 없다. */
+        NO_KEY_ITEMS,
         /** 키 항목은 있는데 어느 키를 쓸지 알려 주는 항목이 없다. 잃어버린 상태로 보고 운영에서 복구한다. */
         ACTIVE_MISSING,
         /** 찾는 키 ID의 항목이 없다. */

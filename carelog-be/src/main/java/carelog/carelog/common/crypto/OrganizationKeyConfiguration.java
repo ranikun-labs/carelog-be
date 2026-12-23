@@ -17,6 +17,7 @@ import java.time.Duration;
  * 조직 키 보관을 켰을 때만({@code carelog.organization-key.store=dynamodb}) 빈을 만든다. 기본은 꺼짐이다.
  *
  * <p>활성 프로필이 1개 이상이고 모두 local 또는 test일 때만 시작한다. 표는 여기서 만들지 않는다.
+ * 로컬 감싸기를 쓰는 동안에는 엔드포인트를 반드시 적어야 한다. 빠뜨렸을 때 실제 AWS 주소로 연결되지 않게 하기 위해서다.
  * 감싸는 키({@code carelog.organization-key.local.wrapping-key})는 기본값이 없어, 넣지 않으면 시작하지 않는다.
  */
 @Configuration(proxyBeanMethods = false)
@@ -33,11 +34,13 @@ class OrganizationKeyConfiguration {
             @Value("${carelog.organization-key.dynamodb.endpoint:}") String endpoint
     ) {
         LocalDataKeyWrapper.requireAllowedProfiles(environment.getActiveProfiles());
-        var builder = DynamoDbClient.builder().region(Region.of(region));
-        if (!endpoint.isBlank()) {
-            builder.endpointOverride(URI.create(endpoint));
+        if (endpoint.isBlank()) {
+            throw new IllegalStateException("로컬 키 감싸기를 쓸 때는 DynamoDB 엔드포인트가 필요하다");
         }
-        return builder.build();
+        return DynamoDbClient.builder()
+                .region(Region.of(region))
+                .endpointOverride(URI.create(endpoint))
+                .build();
     }
 
     @Bean
