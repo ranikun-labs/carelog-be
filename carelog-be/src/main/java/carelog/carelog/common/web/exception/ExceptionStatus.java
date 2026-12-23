@@ -19,6 +19,8 @@ public enum ExceptionStatus {
         INVALID_CUSTOMER_EVENT(HttpStatus.BAD_REQUEST, "고객 이벤트 요청이 유효하지 않습니다."),
         INVALID_IDEMPOTENCY_KEY(HttpStatus.BAD_REQUEST, "Idempotency-Key 헤더는 정확히 하나가 필요하며 형식이 유효해야 합니다."),
 
+        // 413 PAYLOAD_TOO_LARGE
+        CUSTOMER_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE, "고객 정보가 저장할 수 있는 크기를 넘었습니다."),
 
         // 404 NOT_FOUND
         USER_NOT_FOUND(HttpStatus.NOT_FOUND, "사용자를 찾을 수 없습니다."),
