@@ -64,7 +64,7 @@ final class CustomerEventDynamoMapper {
                 "sk", s(scope.operation() + "#" + scope.key()));
     }
 
-    /** 요청 본문은 넣지 않는다. PostgreSQL {@code idempotency_records}와 같은 값만 저장한다. */
+    /** 요청 본문은 넣지 않는다. 지문은 조직 키로 다시 해시한 값을 받는다. */
     static Map<String, AttributeValue> idempotencyItem(
             IdempotencyScope scope, String requestFingerprint, UUID resourcePublicId, OffsetDateTime createdAt) {
         Map<String, AttributeValue> item = new HashMap<>(idempotencyKey(scope));
