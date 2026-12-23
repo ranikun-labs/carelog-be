@@ -30,8 +30,9 @@ public class OrganizationKeyProvisioner {
 
     /** 가입을 마치기 전에 부른다. 돌려받은 키는 기록까지 끝난 키이므로 바로 암호화에 쓸 수 있다. */
     public OrganizationKey ensureFirstKey(UUID organizationId) {
-        if (find(organizationId).firstKeyId() != null) {
-            return keys.active(organizationId);
+        KeyId firstKeyId = find(organizationId).firstKeyId();
+        if (firstKeyId != null) {
+            return requireIntact(organizationId, firstKeyId);
         }
         OrganizationKey created = keys.createFirst(organizationId);
         KeyId recorded = organizations.recordFirstKeyId(organizationId, created.keyId());
@@ -43,10 +44,18 @@ public class OrganizationKeyProvisioner {
 
     /** 이미 가입을 마친 조직의 키가 온전한지 확인한다. 어떤 경우에도 키를 만들지 않는다. */
     public void requireExistingKey(UUID organizationId) {
-        if (find(organizationId).firstKeyId() == null) {
+        KeyId firstKeyId = find(organizationId).firstKeyId();
+        if (firstKeyId == null) {
             throw failure("가입을 마친 조직에 첫 키 기록이 없다", organizationId);
         }
-        keys.active(organizationId);
+        requireIntact(organizationId, firstKeyId);
+    }
+
+    /** 키를 교체한 뒤에도 첫 키로 쓴 값이 남아 있을 수 있어, 지금 쓰는 키와 기록된 첫 키를 모두 확인한다. */
+    private OrganizationKey requireIntact(UUID organizationId, KeyId firstKeyId) {
+        OrganizationKey active = keys.active(organizationId);
+        keys.byId(organizationId, firstKeyId);
+        return active;
     }
 
     private Organization find(UUID organizationId) {
