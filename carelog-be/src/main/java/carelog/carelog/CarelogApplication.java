@@ -2,10 +2,12 @@ package carelog.carelog;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
 import org.springframework.data.jpa.repository.config.EnableJpaAuditing;
 
 //@EnableJpaAuditing // JPA Auditing 활성화
-@SpringBootApplication
+// 로그인은 CredentialPort로만 한다. 끄지 않으면 Spring Boot가 임시 비밀번호를 가진 기본 사용자를 만든다.
+@SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class)
 public class CarelogApplication {
 
 	public static void main(String[] args) {

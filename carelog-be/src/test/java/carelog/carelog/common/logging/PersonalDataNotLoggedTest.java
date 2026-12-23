@@ -1,6 +1,5 @@
 package carelog.carelog.common.logging;
 
-import carelog.carelog.auth.app.CustomUserDetailsService;
 import carelog.carelog.auth.app.adapter.IdentityCredentialAdapter;
 import carelog.carelog.auth.app.port.CRMIdentityProjectionPort;
 import carelog.carelog.auth.web.GatewayHeaderAuthFilter;
@@ -14,7 +13,6 @@ import carelog.carelog.common.web.exception.GlobalExceptionHandler;
 import carelog.carelog.identity.domain.PasswordCredential;
 import carelog.carelog.identity.domain.PasswordCredentialRepository;
 import carelog.carelog.user.app.UserService;
-import carelog.carelog.user.domain.UserRepository;
 import carelog.carelog.user.web.UserController;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -35,7 +33,6 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import org.springframework.test.web.servlet.MockMvc;
@@ -214,16 +211,6 @@ class PersonalDataNotLoggedTest {
 
         assertLogged("[GET] /users/email/{email} - AccessDeniedException");
         assertNoPersonalData();
-    }
-
-    @Test
-    void 사용자를_못_찾은_예외_메시지에_아이디를_담지_않는다() {
-        UserRepository users = mock(UserRepository.class);
-        when(users.findByUserId(SENTINEL)).thenReturn(Optional.empty());
-
-        assertThatThrownBy(() -> new CustomUserDetailsService(users).loadUserByUsername(SENTINEL))
-                .isInstanceOf(UsernameNotFoundException.class)
-                .hasMessageNotContaining(SENTINEL);
     }
 
     private void assertInvalidCredentials(PasswordCredentialRepository credentials) {
