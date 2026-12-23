@@ -145,15 +145,25 @@ class DynamoExternalManagerProjectionStore implements ExternalManagerProjectionS
     @Override
     public Optional<User> findManagerByAccountId(UUID organizationId, UUID accountId) {
         Enrollment enrollment = findEnrollment(accountId);
-        if (enrollment == null || enrollment.encryptedReceipt() == null
-                || !enrollment.organizationId().equals(organizationId)) {
+        return enrollment != null && enrollment.organizationId().equals(organizationId)
+                ? findManager(enrollment) : Optional.empty();
+    }
+
+    @Override
+    public Optional<User> findForSignIn(UUID accountId) {
+        Enrollment enrollment = findEnrollment(accountId);
+        return enrollment != null ? findManager(enrollment) : Optional.empty();
+    }
+
+    private Optional<User> findManager(Enrollment enrollment) {
+        if (enrollment.encryptedReceipt() == null) {
             return Optional.empty();
         }
         Map<String, AttributeValue> manager = getItem(managerKey(enrollment));
         if (manager.isEmpty()) {
             throw new IllegalStateException("영수증은 있는데 매니저 항목이 없다");
         }
-        return toManager(organizationId, enrollment.publicId(), manager);
+        return toManager(enrollment.organizationId(), enrollment.publicId(), manager);
     }
 
     @Override

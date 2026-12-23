@@ -3,9 +3,9 @@ package carelog.carelog.auth.app.adapter;
 import carelog.carelog.auth.app.port.CRMIdentityClaims;
 import carelog.carelog.common.web.exception.CustomException;
 import carelog.carelog.common.web.exception.ExceptionStatus;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionStore;
 import carelog.carelog.user.domain.ManagerType;
 import carelog.carelog.user.domain.User;
-import carelog.carelog.user.domain.UserRepository;
 import carelog.carelog.user.domain.UserRole;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -28,13 +28,13 @@ class LegacyCrmIdentityProjectionAdapterTest {
     private static final UUID ACCOUNT_ID = UUID.fromString("33333333-3333-3333-3333-333333333333");
     private static final String USER_ID = "manager@example.com";
 
-    @Mock private UserRepository userRepository;
+    @Mock private ExternalManagerProjectionStore managers;
 
     private LegacyCrmIdentityProjectionAdapter adapter;
 
     @BeforeEach
     void setUp() {
-        adapter = new LegacyCrmIdentityProjectionAdapter(userRepository);
+        adapter = new LegacyCrmIdentityProjectionAdapter(managers);
     }
 
     private User newManagerUser(String userId) {
@@ -54,7 +54,7 @@ class LegacyCrmIdentityProjectionAdapterTest {
     @Test
     void getIdentityClaims_found_projectsOnlyThreeFields() {
         User user = newManagerUser(USER_ID);
-        when(userRepository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.of(user));
+        when(managers.findForSignIn(ACCOUNT_ID)).thenReturn(Optional.of(user));
 
         CRMIdentityClaims claims = adapter.getIdentityClaims(ACCOUNT_ID);
 
@@ -68,7 +68,7 @@ class LegacyCrmIdentityProjectionAdapterTest {
     @DisplayName("User가 없으면 USER_NOT_FOUND로 매핑한다")
     @Test
     void getIdentityClaims_notFound_throwsUserNotFound() {
-        when(userRepository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
+        when(managers.findForSignIn(ACCOUNT_ID)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> adapter.getIdentityClaims(ACCOUNT_ID))
                 .isInstanceOf(CustomException.class)
