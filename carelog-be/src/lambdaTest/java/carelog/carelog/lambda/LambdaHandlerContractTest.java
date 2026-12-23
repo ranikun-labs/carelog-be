@@ -32,6 +32,9 @@ class LambdaHandlerContractTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String GATEWAY_SECRET = "lambda-test-gateway-secret";
     private static final String ALLOWED_ORIGIN = "https://lambda-contract-test.invalid";
+    private static final String DB_REF = "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:contract/db-AbCdEf";
+    private static final String JWT_REF = "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:contract/jwt-AbCdEf";
+    private static final String GW_REF = "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:contract/gw-AbCdEf";
     private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
 
     @BeforeAll
@@ -45,16 +48,24 @@ class LambdaHandlerContractTest {
         // 환경 변수 대신 시스템 속성으로 넣는다(Spring placeholder는 둘 다 읽는다). StreamLambdaHandler 초기화 전에 설정한다.
         System.setProperty("SPRING_DATASOURCE_URL", POSTGRES.getJdbcUrl());
         System.setProperty("SPRING_DATASOURCE_USERNAME", POSTGRES.getUsername());
-        System.setProperty("SPRING_DATASOURCE_PASSWORD", POSTGRES.getPassword());
-        // 운영 프로필의 sslmode는 verify-full로 고정이다. 이 시험 DB 컨테이너는 TLS가 없으므로 시험 전용 시스템 속성으로만 끈다.
-        System.setProperty("spring.datasource.hikari.data-source-properties.sslmode", "disable");
+        // 필수 비밀 3개는 참조로만 받는다(RPL-638). 조회 경계는 시험용 가짜이며 값은 시험 내부에서만 쓴다.
+        System.setProperty("APP_PROTECTED_VALUE_REFS",
+                "{\"spring.datasource.password\":\"" + DB_REF + "\","
+                        + "\"jwt.secret-key\":\"" + JWT_REF + "\","
+                        + "\"gateway.internal-secret\":\"" + GW_REF + "\"}");
+        ProtectedValueEnvironmentPostProcessor.secretFetcherForTesting = (arn, timeout) -> switch (arn) {
+            case DB_REF -> POSTGRES.getPassword();
+            case JWT_REF -> "lambda-contract-test-signing-key-at-least-32-bytes";
+            case GW_REF -> GATEWAY_SECRET;
+            default -> throw new IllegalStateException("unexpected test reference");
+        };
+        // 주소의 TLS는 verify-full로 확정된다. 이 시험 DB 컨테이너는 TLS를 제공하지 않으므로 기동 연결이 실패한다.
+        // 해결은 TLS를 켠 시험 DB와 시험용 CA 경로 시험 seam이다(보고서의 남은 길 참고).
         System.setProperty("REDIS_HOST", "localhost");
         System.setProperty("REDIS_PORT", "6379");
         System.setProperty("VALKEY_TLS_ENABLED", "false");
-        System.setProperty("JWT_SECRET_KEY", "lambda-contract-test-signing-key-at-least-32-bytes");
         System.setProperty("JWT_ACCESS_TOKEN_VALIDITY", "3600000");
         System.setProperty("JWT_REFRESH_TOKEN_VALIDITY", "86400000");
-        System.setProperty("GATEWAY_INTERNAL_SECRET", GATEWAY_SECRET);
         System.setProperty("CARELOG_CORS_ALLOWED_ORIGINS", ALLOWED_ORIGIN);
     }
 
