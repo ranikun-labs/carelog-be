@@ -71,7 +71,8 @@ class RelationDynamoStoreApiIntegrationTest {
         // SDK 기본 자격 증명 체인에 DynamoDB Local용 더미 값을 준다.
         System.setProperty("aws.accessKeyId", "local");
         System.setProperty("aws.secretAccessKey", "local");
-        for (String store : List.of("customer", "customer-event", "organization", "organization-key")) {
+        for (String store : List.of("customer", "customer-event", "organization", "organization-key",
+                "journal", "journal-template")) {
             createTable(endpoint, store);
             registry.add("carelog." + store + ".store", () -> "dynamodb");
             registry.add("carelog." + store + ".dynamodb.table-name", () -> store);

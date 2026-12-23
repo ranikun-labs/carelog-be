@@ -65,7 +65,8 @@ class CustomerEventDynamoStoreApiIntegrationTest {
         registry.add("carelog.customer-event.dynamodb.region", () -> "us-east-1");
         registry.add("carelog.customer-event.dynamodb.endpoint", TABLE::endpoint);
         registry.add("carelog.relation.store", () -> "dynamodb");
-        for (String store : List.of("customer", "organization", "organization-key")) {
+        for (String store : List.of(
+                "customer", "organization", "organization-key", "journal", "journal-template")) {
             createTable(store);
             registry.add("carelog." + store + ".store", () -> "dynamodb");
             registry.add("carelog." + store + ".dynamodb.table-name", () -> store);

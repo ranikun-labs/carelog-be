@@ -24,6 +24,8 @@ class CustomerEventStoreSelectionTest {
 
     private static final String[] DYNAMO_SETTINGS = {
             "carelog.customer-event.store=dynamodb",
+            "carelog.journal.store=dynamodb",
+            "carelog.journal-template.store=dynamodb",
             "carelog.organization-key.store=dynamodb",
             "carelog.organization.store=dynamodb",
             "carelog.customer.store=dynamodb",

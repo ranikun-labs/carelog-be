@@ -27,6 +27,8 @@ class OrganizationDynamoDbConfigurationTest {
             "carelog.customer.store=dynamodb",
             "carelog.relation.store=dynamodb",
             "carelog.customer-event.store=dynamodb",
+            "carelog.journal.store=dynamodb",
+            "carelog.journal-template.store=dynamodb",
             "carelog.organization.dynamodb.table-name=carelog-organization-test",
             "carelog.organization.dynamodb.region=ap-northeast-2",
             "carelog.organization.dynamodb.endpoint=http://localhost:8000");
@@ -66,7 +68,7 @@ class OrganizationDynamoDbConfigurationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"organization-key", "customer", "relation", "customer-event"})
+    @ValueSource(strings = {"organization-key", "customer", "relation", "customer-event", "journal", "journal-template"})
     void 함께_켜야_하는_저장소가_꺼져_있으면_시작에_실패한다(String store) {
         enabled.withPropertyValues("spring.profiles.active=test", "carelog." + store + ".store=jpa")
                 .run(context -> assertThat(context).getFailure()

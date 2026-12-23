@@ -25,6 +25,8 @@ class RelationStoreSelectionTest {
             "carelog.organization-key.store=dynamodb",
             "carelog.organization.store=dynamodb",
             "carelog.customer-event.store=dynamodb",
+            "carelog.journal.store=dynamodb",
+            "carelog.journal-template.store=dynamodb",
             "carelog.customer.dynamodb.table-name=carelog-customer-test",
             "carelog.customer.dynamodb.region=ap-northeast-2",
             "carelog.customer.dynamodb.endpoint=http://localhost:8000"

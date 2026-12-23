@@ -26,6 +26,8 @@ class CustomerStoreSelectionTest {
     private static final String[] DYNAMO_SETTINGS = {
             "carelog.customer.store=dynamodb",
             "carelog.customer-event.store=dynamodb",
+            "carelog.journal.store=dynamodb",
+            "carelog.journal-template.store=dynamodb",
             "carelog.relation.store=dynamodb",
             "carelog.organization.store=dynamodb",
             "carelog.organization-key.store=dynamodb",
@@ -97,7 +99,8 @@ class CustomerStoreSelectionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"customer-event", "relation", "organization", "organization-key"})
+    @ValueSource(strings = {
+            "customer-event", "relation", "organization", "organization-key", "journal", "journal-template"})
     void 함께_켜야_하는_저장소_설정이_아예_없어도_이유를_알리며_실패한다(String store) {
         String[] withoutStore = Arrays.stream(DYNAMO_SETTINGS)
                 .filter(setting -> !setting.startsWith("carelog." + store + ".store")).toArray(String[]::new);

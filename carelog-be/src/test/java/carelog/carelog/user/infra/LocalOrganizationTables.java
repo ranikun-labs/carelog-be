@@ -53,7 +53,8 @@ final class LocalOrganizationTables implements AutoCloseable {
     Map<String, Object> properties() {
         Map<String, Object> properties = new HashMap<>();
         for (String[] store : new String[][]{{"organization", ORGANIZATIONS}, {"organization-key", KEYS},
-                {"customer", "unused"}, {"customer-event", "unused"}, {"relation", "unused"}}) {
+                {"customer", "unused"}, {"customer-event", "unused"}, {"relation", "unused"},
+                {"journal", "unused"}, {"journal-template", "unused"}}) {
             String prefix = "carelog." + store[0];
             properties.put(prefix + ".store", "dynamodb");
             properties.put(prefix + ".dynamodb.table-name", store[1]);

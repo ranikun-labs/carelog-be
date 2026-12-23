@@ -49,6 +49,12 @@ class JournalTemplateStoreSelectionTest {
 
     private static final String[] DYNAMO_SETTINGS = {
             "carelog.journal-template.store=dynamodb",
+            "carelog.organization-key.store=dynamodb",
+            "carelog.organization.store=dynamodb",
+            "carelog.customer.store=dynamodb",
+            "carelog.relation.store=dynamodb",
+            "carelog.customer-event.store=dynamodb",
+            "carelog.journal.store=dynamodb",
             "carelog.journal-template.dynamodb.table-name=carelog-journal-template-test",
             "carelog.journal-template.dynamodb.region=ap-northeast-2",
             "carelog.journal-template.dynamodb.endpoint=http://localhost:8000"
@@ -67,9 +73,25 @@ class JournalTemplateStoreSelectionTest {
     }
 
     @Test
+    void 일지나_고객_없이_템플릿만_켜면_이유를_알리며_시작에서_실패한다() {
+        for (String store : new String[]{"journal", "customer"}) {
+            runner.withPropertyValues(DYNAMO_SETTINGS)
+                    .withPropertyValues("spring.profiles.active=test", "carelog." + store + ".store=jpa")
+                    .run(context -> assertThat(context).getFailure().rootCause()
+                            .hasMessageContaining("함께 켜야 한다").hasMessageEndingWith("[" + store + "]"));
+        }
+    }
+
+    @Test
     void 플래그가_dynamodb인데_리전이_없으면_시작에서_실패한다() {
         runner.withPropertyValues(
                 "carelog.journal-template.store=dynamodb",
+                "carelog.organization-key.store=dynamodb",
+                "carelog.organization.store=dynamodb",
+                "carelog.customer.store=dynamodb",
+                "carelog.relation.store=dynamodb",
+                "carelog.customer-event.store=dynamodb",
+                "carelog.journal.store=dynamodb",
                 "carelog.journal-template.dynamodb.table-name=carelog-journal-template-test",
                 "spring.profiles.active=test"
         ).run(context -> assertThat(context).hasFailed());
@@ -114,6 +136,12 @@ class JournalTemplateStoreSelectionTest {
     void 접속_주소_설정이_없으면_시작에서_실패한다() {
         runner.withPropertyValues(
                 "carelog.journal-template.store=dynamodb",
+                "carelog.organization-key.store=dynamodb",
+                "carelog.organization.store=dynamodb",
+                "carelog.customer.store=dynamodb",
+                "carelog.relation.store=dynamodb",
+                "carelog.customer-event.store=dynamodb",
+                "carelog.journal.store=dynamodb",
                 "carelog.journal-template.dynamodb.table-name=carelog-journal-template-test",
                 "carelog.journal-template.dynamodb.region=ap-northeast-2",
                 "spring.profiles.active=test"

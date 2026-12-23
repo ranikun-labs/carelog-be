@@ -28,6 +28,7 @@ class JournalStoreSelectionTest {
             "carelog.customer.store=dynamodb",
             "carelog.relation.store=dynamodb",
             "carelog.customer-event.store=dynamodb",
+            "carelog.journal-template.store=dynamodb",
             "carelog.customer.dynamodb.table-name=carelog-customer-test",
             "carelog.journal.dynamodb.table-name=carelog-journal-test",
             "carelog.journal.dynamodb.region=ap-northeast-2",
@@ -82,8 +83,11 @@ class JournalStoreSelectionTest {
     @ParameterizedTest
     @ValueSource(strings = {"", "dev", "prod", "test,prod"})
     void 그_밖의_프로필에서는_시작에서_실패한다(String profiles) {
-        runner.withPropertyValues(DYNAMO_SETTINGS).withPropertyValues("spring.profiles.active=" + profiles)
-                .run(context -> assertThat(context).hasFailed());
+        for (String mode : new String[]{"unrelated=1", "carelog.storage.mode=dynamodb"}) {
+            runner.withPropertyValues(DYNAMO_SETTINGS).withPropertyValues("spring.profiles.active=" + profiles, mode)
+                    .run(context -> assertThat(context).getFailure()
+                            .hasStackTraceContaining("local 또는 test 프로필에서만"));
+        }
     }
 
     @Test
@@ -93,7 +97,8 @@ class JournalStoreSelectionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"organization-key", "organization", "customer", "relation", "customer-event"})
+    @ValueSource(strings = {
+            "organization-key", "organization", "customer", "relation", "customer-event", "journal-template"})
     void 함께_켜야_하는_저장소가_하나라도_꺼져_있으면_시작에서_실패한다(String store) {
         runner.withPropertyValues(DYNAMO_SETTINGS)
                 .withPropertyValues("spring.profiles.active=test", "carelog." + store + ".store=jpa")
