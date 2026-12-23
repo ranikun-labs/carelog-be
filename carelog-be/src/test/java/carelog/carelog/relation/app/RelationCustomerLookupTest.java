@@ -8,8 +8,8 @@ import carelog.carelog.relation.domain.Relation;
 import carelog.carelog.relation.domain.RelationRepository;
 import carelog.carelog.relation.domain.RelationStatus;
 import carelog.carelog.relation.web.dto.RelationResponse;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionStore;
 import carelog.carelog.user.domain.User;
-import carelog.carelog.user.domain.UserRepository;
 import carelog.carelog.user.domain.UserRole;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,9 +28,9 @@ import static org.mockito.Mockito.when;
 class RelationCustomerLookupTest {
 
     private final RelationRepository relations = mock(RelationRepository.class);
-    private final UserRepository users = mock(UserRepository.class);
+    private final ExternalManagerProjectionStore managers = mock(ExternalManagerProjectionStore.class);
     private final CustomerRepository customers = mock(CustomerRepository.class);
-    private final RelationServiceImpl service = new RelationServiceImpl(relations, users, customers);
+    private final RelationServiceImpl service = new RelationServiceImpl(relations, managers, customers);
 
     private final UUID org = UUID.randomUUID();
     private final UUID account = UUID.randomUUID();
@@ -43,7 +43,7 @@ class RelationCustomerLookupTest {
         when(principal.getRole()).thenReturn("MANAGER");
         when(principal.getOrganizationId()).thenReturn(org);
         when(principal.getPublicId()).thenReturn(manager.getPublicId());
-        when(users.findByPublicId(manager.getPublicId())).thenReturn(Optional.of(manager));
+        when(managers.findManagerByPublicId(org, manager.getPublicId())).thenReturn(Optional.of(manager));
         when(relations.findByManagerAndCustomer(any(), any())).thenReturn(Optional.empty());
     }
 
