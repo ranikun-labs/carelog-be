@@ -15,6 +15,7 @@ import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.TransientDataAccessResourceException;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.utility.DockerImageName;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
@@ -24,24 +25,32 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeDefinition;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+import software.amazon.awssdk.services.dynamodb.model.BatchGetItemRequest;
+import software.amazon.awssdk.services.dynamodb.model.BatchGetItemResponse;
 import software.amazon.awssdk.services.dynamodb.model.BillingMode;
 import software.amazon.awssdk.services.dynamodb.model.CreateTableRequest;
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.GetItemResponse;
 import software.amazon.awssdk.services.dynamodb.model.KeySchemaElement;
 import software.amazon.awssdk.services.dynamodb.model.KeyType;
+import software.amazon.awssdk.services.dynamodb.model.KeysAndAttributes;
 import software.amazon.awssdk.services.dynamodb.model.ScalarAttributeType;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest;
 
 import java.net.URI;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
@@ -196,6 +205,52 @@ class DynamoCustomerRepositoryAdapterLocalIntegrationTest extends CustomerReposi
 
         assertThat(repository.findAllByOrganizationId(org)).hasSize(6);
         assertThat(repository.findAllByOrganizationIdAndNameContaining(org, "고객")).hasSize(6);
+    }
+
+    @Test
+    void 묶음_한도인_100건을_넘게_골라도_나누어_모두_읽는다() {
+        Set<UUID> ids = new HashSet<>();
+        for (int i = 0; i < 101; i++) {
+            ids.add(save(org, "고객 " + i, null));
+        }
+        DynamoDbClient recording = mock(DynamoDbClient.class, delegatesTo(client));
+
+        assertThat(adapter(recording).findAllByOrganizationIdAndPublicIds(org, ids))
+                .extracting(User::getPublicId).containsExactlyInAnyOrderElementsOf(ids);
+        verify(recording, times(2)).batchGetItem(any(BatchGetItemRequest.class));
+    }
+
+    @Test
+    void 처리되지_않은_키는_그_키만_다시_읽는다() {
+        UUID first = save(org, "가", null);
+        UUID second = save(org, "나", null);
+        List<Integer> requested = new ArrayList<>();
+        DynamoDbClient partial = mock(DynamoDbClient.class);
+        when(partial.batchGetItem(any(BatchGetItemRequest.class))).thenAnswer(call -> {
+            List<Map<String, AttributeValue>> keys =
+                    call.<BatchGetItemRequest>getArgument(0).requestItems().get(TABLE).keys();
+            requested.add(keys.size());
+            // 한 번에 하나만 처리하고 나머지는 돌려준다.
+            BatchGetItemResponse.Builder response = client.batchGetItem(get -> get.requestItems(Map.of(
+                    TABLE, KeysAndAttributes.builder().keys(keys.subList(0, 1)).build()))).toBuilder();
+            return keys.size() == 1 ? response.build() : response.unprocessedKeys(Map.of(
+                    TABLE, KeysAndAttributes.builder().keys(keys.subList(1, keys.size())).build())).build();
+        });
+
+        assertThat(adapter(partial).findAllByOrganizationIdAndPublicIds(org, Set.of(first, second)))
+                .extracting(User::getPublicId).containsExactlyInAnyOrder(first, second);
+        assertThat(requested).containsExactly(2, 1);
+    }
+
+    @Test
+    void 계속_처리되지_않으면_일부만_돌려주지_않고_실패한다() {
+        DynamoDbClient stuck = mock(DynamoDbClient.class);
+        when(stuck.batchGetItem(any(BatchGetItemRequest.class))).thenAnswer(call -> BatchGetItemResponse.builder()
+                .unprocessedKeys(call.<BatchGetItemRequest>getArgument(0).requestItems()).build());
+
+        assertThatThrownBy(() -> adapter(stuck).findAllByOrganizationIdAndPublicIds(org, Set.of(UUID.randomUUID())))
+                .isInstanceOf(TransientDataAccessResourceException.class);
+        verify(stuck, times(DynamoCustomerRepositoryAdapter.MAX_ATTEMPTS)).batchGetItem(any(BatchGetItemRequest.class));
     }
 
     @Test

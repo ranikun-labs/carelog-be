@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -48,6 +49,12 @@ class JpaCustomerRepositoryAdapter implements CustomerRepository {
     @Override
     public List<User> findAllByOrganizationId(UUID organizationId) {
         return userRepository.findAllByOrganizationIdAndRole(organizationId, UserRole.CUSTOMER);
+    }
+
+    @Override
+    public List<User> findAllByOrganizationIdAndPublicIds(UUID organizationId, Set<UUID> publicIds) {
+        return userRepository.findAllByOrganizationIdAndRoleAndPublicIdIn(
+                organizationId, UserRole.CUSTOMER, publicIds);
     }
 
     @Override

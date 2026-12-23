@@ -27,6 +27,7 @@ import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeDefinition;
+import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.BillingMode;
 import software.amazon.awssdk.services.dynamodb.model.KeySchemaElement;
 import software.amazon.awssdk.services.dynamodb.model.KeyType;
@@ -36,6 +37,7 @@ import java.net.URI;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -47,7 +49,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** 고객과 관계를 함께 DynamoDB로 켠 실제 앱에서 관계 API와 접근 판정이 같은지 확인한다. 담당자는 PostgreSQL에 있다. */
+/** 고객과 관계를 함께 DynamoDB로 켠 실제 앱에서 관계 API와 접근 판정이 같은지 확인한다. 담당자는 아직 PostgreSQL에서 확인하므로 직접 넣는다. */
 @SpringBootTest(classes = CarelogApplication.class)
 @ActiveProfiles("test")
 @Import(PostgreSqlTestContainerConfiguration.class)
@@ -66,11 +68,11 @@ class RelationDynamoStoreApiIntegrationTest {
     @DynamicPropertySource
     static void dynamoDbStores(DynamicPropertyRegistry registry) {
         DYNAMODB.start();
-        String endpoint = "http://" + DYNAMODB.getHost() + ":" + DYNAMODB.getMappedPort(8000);
+        String endpoint = endpoint();
         // SDK 기본 자격 증명 체인에 DynamoDB Local용 더미 값을 준다.
         System.setProperty("aws.accessKeyId", "local");
         System.setProperty("aws.secretAccessKey", "local");
-        for (String store : List.of("customer", "customer-event", "organization-key")) {
+        for (String store : List.of("customer", "customer-event", "organization", "organization-key")) {
             createTable(endpoint, store);
             registry.add("carelog." + store + ".store", () -> "dynamodb");
             registry.add("carelog." + store + ".dynamodb.table-name", () -> store);
@@ -98,10 +100,7 @@ class RelationDynamoStoreApiIntegrationTest {
         User manager = saveManager(org);
         User colleague = saveManager(org);
         User outsider = saveManager(UUID.randomUUID());
-        String customer = JsonPath.read(mockMvc.perform(as(post("/users/customers"), manager)
-                        .header("Idempotency-Key", "k").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"displayName\": \"고객 A\"}"))
-                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.data.publicId");
+        String customer = createCustomer(manager, "k");
 
         String id = JsonPath.read(mockMvc.perform(create(manager, customer)).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.customerName").value("고객 A"))
@@ -142,6 +141,37 @@ class RelationDynamoStoreApiIntegrationTest {
                 "select count(*) from relations where organization_id = ?", Integer.class, org)).isZero();
     }
 
+    @Test
+    void 담당이_아닌_고객의_값이_손상돼도_내_관계_목록은_보인다() throws Exception {
+        UUID org = UUID.randomUUID();
+        organizationKeys.createFirst(org);
+        User manager = saveManager(org);
+        for (String key : List.of("a", "b")) {
+            mockMvc.perform(create(manager, createCustomer(manager, key))).andExpect(status().isCreated());
+        }
+        String notMine = createCustomer(manager, "c");
+        try (DynamoDbClient client = client(endpoint())) {
+            client.updateItem(update -> update.tableName("customer")
+                    .key(Map.of("pk", AttributeValue.fromS("ORG#" + org), "sk", AttributeValue.fromS("CUSTOMER#" + notMine)))
+                    .updateExpression("SET #name = :broken")
+                    .expressionAttributeNames(Map.of("#name", "name"))
+                    .expressionAttributeValues(Map.of(":broken", AttributeValue.fromS("broken"))));
+        }
+
+        mockMvc.perform(as(get("/relations/manager"), manager)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(2)))
+                .andExpect(jsonPath("$.data[0].customerName").value("고객 A"));
+        // 손상은 숨기지 않는다. 그 고객이 들어가는 고객 목록은 그대로 실패한다.
+        mockMvc.perform(as(get("/users/customers"), manager)).andExpect(status().isInternalServerError());
+    }
+
+    private String createCustomer(User manager, String key) throws Exception {
+        return JsonPath.read(mockMvc.perform(as(post("/users/customers"), manager)
+                        .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"displayName\": \"고객 A\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.data.publicId");
+    }
+
     private static MockHttpServletRequestBuilder create(User manager, String customerId) {
         return as(post("/relations"), manager).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"customerPublicId\": \"" + customerId + "\"}");
@@ -166,13 +196,9 @@ class RelationDynamoStoreApiIntegrationTest {
                 .header("X-Public-Id", manager.getPublicId().toString());
     }
 
-    /** 이 시험은 색인을 쓰는 일정 목록을 부르지 않으므로 세 표 모두 pk와 sk만 둔다. */
+    /** 이 시험은 색인을 쓰는 일정 목록을 부르지 않으므로 모든 표에 pk와 sk만 둔다. */
     private static void createTable(String endpoint, String name) {
-        try (DynamoDbClient client = DynamoDbClient.builder()
-                .endpointOverride(URI.create(endpoint))
-                .region(Region.US_EAST_1)
-                .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create("local", "local")))
-                .build()) {
+        try (DynamoDbClient client = client(endpoint)) {
             client.createTable(table -> table.tableName(name)
                     .billingMode(BillingMode.PAY_PER_REQUEST)
                     .attributeDefinitions(
@@ -184,5 +210,17 @@ class RelationDynamoStoreApiIntegrationTest {
                             KeySchemaElement.builder().attributeName("pk").keyType(KeyType.HASH).build(),
                             KeySchemaElement.builder().attributeName("sk").keyType(KeyType.RANGE).build()));
         }
+    }
+
+    private static String endpoint() {
+        return "http://" + DYNAMODB.getHost() + ":" + DYNAMODB.getMappedPort(8000);
+    }
+
+    private static DynamoDbClient client(String endpoint) {
+        return DynamoDbClient.builder()
+                .endpointOverride(URI.create(endpoint))
+                .region(Region.US_EAST_1)
+                .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create("local", "local")))
+                .build();
     }
 }
