@@ -11,6 +11,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -27,6 +28,16 @@ public interface RelationJournalJpaRepository extends JpaRepository<RelationJour
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select j from RelationJournal j where j.publicId = :publicId and j.relation = :relation")
     Optional<RelationJournal> findByPublicIdAndRelationForUpdate(@Param("publicId") UUID publicId, @Param("relation") Relation relation);
+
+    @Query("select j.id as id, j.publicId as publicId from RelationJournal j where j.id in :ids")
+    List<PublicIdOnly> findPublicIdsByIdIn(@Param("ids") Collection<Long> ids);
+
+    /** 본문을 읽지 않고 공개 ID만 가져온다. */
+    interface PublicIdOnly {
+        Long getId();
+
+        UUID getPublicId();
+    }
 
     /**
      * Delete 차단

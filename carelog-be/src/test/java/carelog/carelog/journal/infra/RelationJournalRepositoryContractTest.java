@@ -24,6 +24,7 @@ import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 /**
  * RelationJournalRepository 포트 계약 테스트. 저장소 구현은 이 추상 클래스를 상속하고 훅만 제공한다.
@@ -52,7 +53,7 @@ public abstract class RelationJournalRepositoryContractTest {
 
     protected static RelationJournal revisionOf(RelationJournal existing, UUID organizationId, String title) {
         RelationJournal revision = RelationJournal.createAsRevision(existing.getRelation(), null, title,
-                LocalDate.of(2026, 12, 2), Map.of("memo", "case-2"), Map.of("memo", "private-2"), existing.getId());
+                LocalDate.of(2026, 12, 2), Map.of("memo", "case-2"), Map.of("memo", "private-2"), existing);
         revision.assignOrganization(organizationId);
         return revision;
     }
@@ -87,7 +88,7 @@ public abstract class RelationJournalRepositoryContractTest {
             assertThat(found.getCaseData()).isEqualTo(Map.of("memo", "case"));
             assertThat(found.getPrivateData()).isEqualTo(Map.of("memo", "private"));
             assertThat(found.getOrganizationId()).isEqualTo(org);
-            assertThat(found.getPreviousId()).isNull();
+            assertThat(found.getPreviousPublicId()).isNull();
             assertThat(found.getCreatedAt()).isNotNull();
             assertThat(found.getUpdatedAt()).isNotNull();
         });
@@ -177,6 +178,29 @@ public abstract class RelationJournalRepositoryContractTest {
             return titles;
         });
         assertThat(history).containsExactly("v3", "v2", "v1");
+    }
+
+    @Test
+    void 돌려주는_일지는_모두_바로_이전_개정본의_공개_ID를_가진다() {
+        UUID org = UUID.randomUUID();
+        Relation relation = newRelation(org);
+        RelationJournal first = saveJournal(relation, org, "첫 일지");
+        RelationJournal v1 = saveJournal(relation, org, "v1");
+        RelationJournal v2 = replace(org, v1.getPublicId(), relation, "v2").orElseThrow();
+        RelationJournal v3 = replace(org, v2.getPublicId(), relation, "v3").orElseThrow();
+        RelationJournal other1 = saveJournal(relation, org, "other1");
+        RelationJournal other2 = replace(org, other1.getPublicId(), relation, "other2").orElseThrow();
+
+        assertThat(v3.getPreviousPublicId()).isEqualTo(v2.getPublicId());
+        assertThat(find(org, v3.getPublicId(), relation, JournalStatus.ACTIVE)).get()
+                .extracting(RelationJournal::getPreviousPublicId).isEqualTo(v2.getPublicId());
+        assertThat(list(org, relation, JournalStatus.ACTIVE))
+                .extracting(RelationJournal::getPublicId, RelationJournal::getPreviousPublicId)
+                .containsExactlyInAnyOrder(tuple(first.getPublicId(), null),
+                        tuple(v3.getPublicId(), v2.getPublicId()), tuple(other2.getPublicId(), other1.getPublicId()));
+        assertThat(inOrganization(org, () -> repository().findPreviousRevision(v3))).get()
+                .extracting(RelationJournal::getPublicId, RelationJournal::getPreviousPublicId)
+                .containsExactly(v2.getPublicId(), v1.getPublicId());
     }
 
     @Test

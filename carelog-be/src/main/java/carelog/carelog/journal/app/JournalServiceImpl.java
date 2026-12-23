@@ -82,7 +82,7 @@ public class JournalServiceImpl implements JournalService {
                 existing.getRelation(), template,
                 request.title(), request.visitDate(),
                 request.caseData(), request.privateData(),
-                existing.getId()
+                existing
         );
         revision.assignOrganization(userDetails.getOrganizationId());
         return revision;
@@ -118,7 +118,7 @@ public class JournalServiceImpl implements JournalService {
         RelationJournal latest = journalRepository.findByPublicIdAndRelationAndStatus(journalPublicId, relation, JournalStatus.ACTIVE)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.JOURNAL_NOT_FOUND));
 
-        // previousId 체인 추적 — MVP 단계, 병목 측정 후 Recursive CTE로 전환
+        // 이전 개정본 체인 추적 — MVP 단계, 병목 측정 후 Recursive CTE로 전환
         List<RelationJournal> history = new ArrayList<>();
         RelationJournal current = latest;
         while (current != null) {
