@@ -24,6 +24,7 @@ import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.dao.QueryTimeoutException;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
@@ -390,6 +391,51 @@ class DynamoExternalManagerProjectionStoreLocalIntegrationTest {
         assertConflict(this::project);
 
         assertThat(tables.items(ORGANIZATIONS, "PRINCIPAL#" + external)).isEmpty();
+    }
+
+    @Test
+    void 옛_저장소에_같은_외부_계정이_있으면_동시에_요청해도_모두_거부하고_아무것도_만들지_않는다() throws Exception {
+        when(localUsers.externalAccountExistsIncludingDeleted(external)).thenReturn(true);
+        var organizations = tables.all(ORGANIZATIONS);
+        var keys = tables.all(KEYS);
+
+        List<Object> results = race(8, contender -> this::project);
+
+        assertThat(results).hasSize(8).allMatch(ProjectionConflictException.class::isInstance);
+        assertThat(tables.all(ORGANIZATIONS)).containsExactlyInAnyOrderElementsOf(organizations);
+        assertThat(tables.all(KEYS)).containsExactlyInAnyOrderElementsOf(keys);
+    }
+
+    @Test
+    void 이미_옮긴_매니저는_옛_저장소에_남아_있어도_같은_요청이_성공한다() {
+        Projection moved = project();
+        when(localUsers.externalAccountExistsIncludingDeleted(external)).thenReturn(true);
+
+        assertThat(project()).isEqualTo(moved);
+        assertConflict(() -> project(external, userId, EMAIL, NAME + "x"));
+        assertSingleCompletedEnrollment(moved);
+    }
+
+    @Test
+    void 가입이_중간에_끊긴_사이_옛_저장소에_계정이_생겼으면_이어_가지_않는다() {
+        fault.arm("transactWriteItems", 2, false);
+        assertThatThrownBy(this::project).isInstanceOf(SdkClientException.class);
+        when(localUsers.externalAccountExistsIncludingDeleted(external)).thenReturn(true);
+
+        assertConflict(this::project);
+
+        assertThat(enrollment()).doesNotContainKey("receipt");
+    }
+
+    @Test
+    void 옛_저장소를_읽지_못하면_가입을_거부하고_아무것도_만들지_않으며_복구되면_이어_간다() {
+        var failure = new QueryTimeoutException("읽지 못함");
+        when(localUsers.externalAccountExistsIncludingDeleted(external)).thenThrow(failure).thenReturn(false);
+
+        assertThatThrownBy(this::project).isSameAs(failure);
+        assertThat(tables.items(ORGANIZATIONS, "PRINCIPAL#" + external)).isEmpty();
+
+        assertSingleCompletedEnrollment(project());
     }
 
     private void assertSingleCompletedEnrollment(Projection projection) {
