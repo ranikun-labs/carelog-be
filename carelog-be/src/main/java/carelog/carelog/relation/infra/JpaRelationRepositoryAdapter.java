@@ -6,6 +6,7 @@ import carelog.carelog.relation.domain.Relation;
 import carelog.carelog.relation.domain.RelationRepository;
 import carelog.carelog.user.domain.User;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,7 +19,9 @@ import java.util.UUID;
  * 조직 필터(organizationFilter)는 서비스 트랜잭션의 Hibernate Session에 걸리므로
  * 이 어댑터가 같은 EntityManager로 호출하는 한 그대로 적용된다(TenantAspect는 app.*ServiceImpl 기준).
  */
+// 기본 저장소다. DynamoDB 어댑터와 동시에 뜨지 않는다.
 @Repository
+@ConditionalOnProperty(prefix = "carelog.relation", name = "store", havingValue = "jpa", matchIfMissing = true)
 @RequiredArgsConstructor
 class JpaRelationRepositoryAdapter implements RelationRepository {
 
