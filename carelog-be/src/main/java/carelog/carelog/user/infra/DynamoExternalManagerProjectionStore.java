@@ -58,6 +58,9 @@ import java.util.concurrent.ThreadLocalRandom;
  * </ol>
  * 중간에 끊기면 같은 요청을 다시 보내 이어 간다.
  *
+ * <p>탈퇴는 매니저 항목에 {@code deletedAt}을 한 번만 쓴다. 매니저 항목과 가입 항목은 지우지 않는다.
+ * 남아 있어야 같은 계정의 가입 재시도가 새 매니저를 만들지 못한다.
+ *
  * <p>로그인 ID, 비밀번호, 로컬 계정 연결은 저장하지 않는다. 영수증에는 최초 입력의 해시만 암호화해 담는다.
  */
 @Repository
@@ -124,10 +127,7 @@ class DynamoExternalManagerProjectionStore implements ExternalManagerProjectionS
     }
 
     private Projection replay(Enrollment enrollment, String receipt) {
-        Map<String, AttributeValue> manager = getItem(managerKey(enrollment));
-        if (manager.isEmpty()) {
-            throw new IllegalStateException("영수증은 있는데 매니저 항목이 없다");
-        }
+        Map<String, AttributeValue> manager = requireManagerItem(enrollment);
         if (manager.containsKey("deletedAt")) {
             throw new ProjectionConflictException();
         }
@@ -159,17 +159,94 @@ class DynamoExternalManagerProjectionStore implements ExternalManagerProjectionS
         if (enrollment.encryptedReceipt() == null) {
             return Optional.empty();
         }
-        Map<String, AttributeValue> manager = getItem(managerKey(enrollment));
-        if (manager.isEmpty()) {
-            throw new IllegalStateException("영수증은 있는데 매니저 항목이 없다");
-        }
-        return toManager(enrollment.organizationId(), enrollment.publicId(), manager);
+        return toManager(enrollment.organizationId(), enrollment.publicId(), requireManagerItem(enrollment));
     }
 
     @Override
     public Optional<User> findManagerByPublicId(UUID organizationId, UUID publicId) {
         Map<String, AttributeValue> manager = getItem(managerKey(organizationId, publicId));
         return manager.isEmpty() ? Optional.empty() : toManager(organizationId, publicId, manager);
+    }
+
+    /** 저장하지 않은 로그인 ID는 가입 영수증과 대조한다. 이름과 이메일은 가입한 뒤 바뀌지 않는다. */
+    @Override
+    public Optional<User> findOwnProfileByUserId(Requester requester, String userId) {
+        return findOwn(requester).filter(own -> {
+            String receipt = decrypt(own.enrollment(), FieldKind.MANAGER_ENROLLMENT_RECEIPT,
+                    own.enrollment().encryptedReceipt());
+            return receipt.equals(receiptOf(requester.accountId(), userId, own.email(), own.name()));
+        }).map(own -> own.toUser(userId));
+    }
+
+    @Override
+    public Optional<User> findOwnProfileByEmail(Requester requester, String email) {
+        return findOwn(requester).filter(own -> own.email().equals(email)).map(own -> own.toUser(null));
+    }
+
+    @Override
+    public Withdrawal withdraw(Requester requester, UUID publicId) {
+        if (!publicId.equals(requester.publicId())) {
+            return Withdrawal.NOT_FOUND;
+        }
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            Optional<OwnItem> own = findOwnItem(requester);
+            if (own.isEmpty()) {
+                return Withdrawal.NOT_FOUND;
+            }
+            AttributeValue now = now();
+            // 조건이 맞지 않으면 다른 탈퇴 요청이 먼저 끝난 것이다. 다시 읽어 확인한다.
+            if (write(TransactWriteItem.builder().update(Update.builder()
+                    .tableName(tableName)
+                    .key(managerKey(own.get().enrollment()))
+                    .updateExpression("SET deletedAt = :now, updatedAt = :now")
+                    .conditionExpression("externalAccountId = :account AND attribute_not_exists(deletedAt)")
+                    .expressionAttributeValues(Map.of(
+                            ":now", now, ":account", s(requester.accountId().toString())))
+                    .build()).build())) {
+                return Withdrawal.WITHDRAWN;
+            }
+            backOff(attempt);
+        }
+        throw new IllegalStateException("탈퇴가 다른 요청과 계속 겹쳐 마치지 못했다");
+    }
+
+    private Optional<OwnProfile> findOwn(Requester requester) {
+        return findOwnItem(requester).map(own -> new OwnProfile(
+                own.enrollment(),
+                decrypt(own.enrollment(), FieldKind.MANAGER_EMAIL, required(own.manager(), "email")),
+                decrypt(own.enrollment(), FieldKind.MANAGER_NAME, required(own.manager(), "name")),
+                ManagerType.valueOf(required(own.manager(), "managerType"))));
+    }
+
+    /** 계정, 조직, 공개 ID가 모두 맞고 탈퇴하지 않은 본인의 항목. */
+    private Optional<OwnItem> findOwnItem(Requester requester) {
+        if (requester.accountId() == null) {
+            return Optional.empty();
+        }
+        Enrollment enrollment = findEnrollment(requester.accountId());
+        if (enrollment == null || enrollment.encryptedReceipt() == null
+                || !enrollment.organizationId().equals(requester.organizationId())
+                || !enrollment.publicId().equals(requester.publicId())) {
+            return Optional.empty();
+        }
+        Map<String, AttributeValue> manager = requireManagerItem(enrollment);
+        if (!requester.accountId().toString().equals(required(manager, "externalAccountId"))) {
+            throw new IllegalStateException("매니저 항목의 계정이 가입 항목과 다르다");
+        }
+        return manager.containsKey("deletedAt") ? Optional.empty() : Optional.of(new OwnItem(enrollment, manager));
+    }
+
+    private String decrypt(Enrollment enrollment, FieldKind kind, String ciphertext) {
+        OrganizationKey key = keys.byId(enrollment.organizationId(), FieldCipher.keyIdOf(ciphertext));
+        return cipher.decrypt(key, enrollment.at(kind), ciphertext);
+    }
+
+    private Map<String, AttributeValue> requireManagerItem(Enrollment enrollment) {
+        Map<String, AttributeValue> manager = getItem(managerKey(enrollment));
+        if (manager.isEmpty()) {
+            throw new IllegalStateException("영수증은 있는데 매니저 항목이 없다");
+        }
+        return manager;
     }
 
     /** 이름과 이메일은 풀지 않는다. 찾는 쪽이 쓰지 않으며, 키 문제로 다른 기능까지 멈추지 않게 한다. */
@@ -320,6 +397,22 @@ class DynamoExternalManagerProjectionStore implements ExternalManagerProjectionS
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("매니저 투영이 중단됐다", e);
+        }
+    }
+
+    private record OwnItem(Enrollment enrollment, Map<String, AttributeValue> manager) {}
+
+    /** 풀린 개인정보를 담는다. 로그에 섞이지 않도록 문자열로 바꿔도 값이 나오지 않는다. */
+    private record OwnProfile(Enrollment enrollment, String email, String name, ManagerType managerType) {
+
+        User toUser(String userId) {
+            return User.restoreExternalManager(enrollment.publicId(), enrollment.organizationId(),
+                    enrollment.externalAccountId(), userId, email, name, managerType);
+        }
+
+        @Override
+        public String toString() {
+            return "OwnProfile[redacted]";
         }
     }
 

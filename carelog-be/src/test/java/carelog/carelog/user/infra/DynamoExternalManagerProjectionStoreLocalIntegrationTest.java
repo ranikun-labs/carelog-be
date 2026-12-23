@@ -10,6 +10,8 @@ import carelog.carelog.organization.app.OrganizationKeyProvisioner;
 import carelog.carelog.organization.infra.OrganizationDynamoDbConfiguration;
 import carelog.carelog.user.app.projection.ExternalManagerProjectionService.Projection;
 import carelog.carelog.user.app.projection.ExternalManagerProjectionService.ProjectionConflictException;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionStore.Requester;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionStore.Withdrawal;
 import carelog.carelog.user.domain.UserRepository;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -306,6 +308,82 @@ class DynamoExternalManagerProjectionStoreLocalIntegrationTest {
     }
 
     @Test
+    void 탈퇴는_계정과_조직과_공개_ID가_모두_본인일_때만_삭제_표시를_남긴다() {
+        Projection projection = project();
+        Map<String, AttributeValue> before = item(projection, "MANAGER#" + projection.publicId());
+        UUID other = UUID.randomUUID();
+        for (Requester wrong : List.of(
+                new Requester(other, external, projection.publicId()),
+                new Requester(projection.organizationId(), other, projection.publicId()),
+                new Requester(projection.organizationId(), external, other))) {
+            assertThat(withdraw(wrong, projection)).isEqualTo(Withdrawal.NOT_FOUND);
+            assertThat(bean(DynamoExternalManagerProjectionStore.class).findOwnProfileByEmail(wrong, EMAIL)).isEmpty();
+        }
+        assertThat(item(projection, "MANAGER#" + projection.publicId())).isEqualTo(before);
+
+        assertThat(withdraw(self(projection), projection)).isEqualTo(Withdrawal.WITHDRAWN);
+
+        Map<String, AttributeValue> after = item(projection, "MANAGER#" + projection.publicId());
+        assertThat(after).containsKey("deletedAt");
+        assertThat(withdraw(self(projection), projection)).isEqualTo(Withdrawal.NOT_FOUND);
+        assertThat(item(projection, "MANAGER#" + projection.publicId())).isEqualTo(after);
+    }
+
+    @Test
+    void 탈퇴와_가입_재시도가_겹쳐도_매니저가_되살아나지_않는다() throws Exception {
+        for (int round = 0; round < 5; round++) {
+            UUID account = UUID.randomUUID();
+            Projection projection = project(account, userId, EMAIL, NAME);
+            Requester self = new Requester(projection.organizationId(), account, projection.publicId());
+
+            List<Object> results = race(8, contender -> contender % 2 == 0
+                    ? () -> withdraw(self, projection) : () -> project(account, userId, EMAIL, NAME));
+
+            assertThat(results).filteredOn(Withdrawal.WITHDRAWN::equals).hasSize(1);
+            assertThat(results).filteredOn(Withdrawal.NOT_FOUND::equals).hasSize(3);
+            assertThat(results).filteredOn(result -> !(result instanceof Withdrawal))
+                    .allMatch(result -> result.equals(projection) || result instanceof ProjectionConflictException);
+            assertConflict(() -> project(account, userId, EMAIL, NAME));
+            assertThat(tables.items(ORGANIZATIONS, orgPk(projection))).hasSize(2);
+            assertThat(item(projection, "MANAGER#" + projection.publicId())).containsKey("deletedAt");
+        }
+    }
+
+    @Test
+    void 삭제_표시를_쓰기_직전에_다른_탈퇴가_끝나면_없는_계정으로_답하고_기록을_바꾸지_않는다() {
+        Projection projection = project();
+        fault.beforeNext("transactWriteItems", () -> tables.change(ORGANIZATIONS,
+                item(projection, "MANAGER#" + projection.publicId()), "deletedAt", "2026-12-23T00:00:00Z"));
+
+        assertThat(withdraw(self(projection), projection)).isEqualTo(Withdrawal.NOT_FOUND);
+
+        assertThat(item(projection, "MANAGER#" + projection.publicId()).get("deletedAt").s())
+                .isEqualTo("2026-12-23T00:00:00Z");
+    }
+
+    @Test
+    void 키가_없으면_본인_정보는_없는_계정이_아니라_실패로_답하고_탈퇴는_된다() {
+        Projection projection = project();
+        tables.items(KEYS, orgPk(projection)).forEach(key -> tables.delete(KEYS, key));
+        restartServer();
+        DynamoExternalManagerProjectionStore store = bean(DynamoExternalManagerProjectionStore.class);
+
+        assertThatThrownBy(() -> store.findOwnProfileByEmail(self(projection), EMAIL))
+                .isInstanceOf(OrganizationKeyException.class).hasMessageNotContaining(EMAIL);
+        assertThatThrownBy(() -> store.findOwnProfileByUserId(self(projection), userId))
+                .isInstanceOf(OrganizationKeyException.class).hasMessageNotContaining(userId);
+        assertThat(withdraw(self(projection), projection)).isEqualTo(Withdrawal.WITHDRAWN);
+    }
+
+    private Requester self(Projection projection) {
+        return new Requester(projection.organizationId(), external, projection.publicId());
+    }
+
+    private Withdrawal withdraw(Requester requester, Projection target) {
+        return bean(DynamoExternalManagerProjectionStore.class).withdraw(requester, target.publicId());
+    }
+
+    @Test
     void 로컬_계정과_같은_ID는_거부하고_아무것도_만들지_않는다() {
         when(localUsers.localAccountExistsIncludingDeleted(external)).thenReturn(true);
 
@@ -382,7 +460,7 @@ class DynamoExternalManagerProjectionStoreLocalIntegrationTest {
     }
 
     private interface Contender {
-        Callable<Projection> of(int index);
+        Callable<?> of(int index);
     }
 
     /** 결과나 예외를 그대로 모은다. */
@@ -392,7 +470,7 @@ class DynamoExternalManagerProjectionStoreLocalIntegrationTest {
         try {
             List<Future<Object>> futures = new ArrayList<>();
             for (int i = 0; i < contenders; i++) {
-                Callable<Projection> action = contender.of(i);
+                Callable<?> action = contender.of(i);
                 futures.add(pool.submit(() -> {
                     start.await();
                     try {

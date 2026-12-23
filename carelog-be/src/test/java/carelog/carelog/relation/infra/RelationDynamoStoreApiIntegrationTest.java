@@ -143,6 +143,19 @@ class RelationDynamoStoreApiIntegrationTest {
     }
 
     @Test
+    void 탈퇴한_담당자는_관계를_새로_만들_수_없다() throws Exception {
+        Projection manager = signUp();
+        String linked = createCustomer(manager, "a");
+        String notLinked = createCustomer(manager, "b");
+        mockMvc.perform(create(manager, linked)).andExpect(status().isCreated());
+
+        mockMvc.perform(as(delete("/users/" + manager.publicId()), manager)).andExpect(status().isNoContent());
+
+        mockMvc.perform(create(manager, notLinked)).andExpect(status().isNotFound());
+        mockMvc.perform(as(get("/relations/manager"), manager)).andExpect(status().isNotFound());
+    }
+
+    @Test
     void 조직이나_공개_ID가_맞지_않는_담당자는_관계를_만들거나_볼_수_없다() throws Exception {
         Projection manager = signUp();
         String customer = createCustomer(manager, "k");
