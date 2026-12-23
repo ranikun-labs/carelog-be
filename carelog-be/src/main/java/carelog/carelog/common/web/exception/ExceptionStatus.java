@@ -21,6 +21,7 @@ public enum ExceptionStatus {
 
         // 413 PAYLOAD_TOO_LARGE
         CUSTOMER_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE, "고객 정보가 저장할 수 있는 크기를 넘었습니다."),
+        JOURNAL_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE, "일지가 저장할 수 있는 크기를 넘었습니다."),
 
         // 404 NOT_FOUND
         USER_NOT_FOUND(HttpStatus.NOT_FOUND, "사용자를 찾을 수 없습니다."),

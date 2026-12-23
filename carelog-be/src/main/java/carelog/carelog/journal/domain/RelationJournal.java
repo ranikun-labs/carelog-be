@@ -101,7 +101,8 @@ public class RelationJournal extends TenantBaseEntity {
     }
 
     /**
-     * 저장소에 있던 값으로 일지를 다시 만든다. JPA가 아닌 저장소 어댑터만 쓴다.
+     * 저장소에 있던 값으로 일지를 다시 만든다. JPA가 아닌 저장소 어댑터만 쓴다(구조 시험으로 고정).
+     * 값을 검사하지 않으므로, 부르는 쪽이 식별자가 키와 같고 필수 값이 있는지 먼저 확인한다.
      * template은 공개 ID만 가진 참조일 수 있다({@link JournalTemplate#reference}).
      */
     public static RelationJournal restore(
