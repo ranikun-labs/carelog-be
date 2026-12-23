@@ -18,6 +18,17 @@ ECS 배포는 그대로 두고, 같은 Spring 앱을 AWS Lambda(API Gateway 프�
 ```
 로컬 JDK는 17이며, 한글 파일명 시험 때문에 `LC_ALL=C.UTF-8`이 필요할 수 있다.
 
+## 필요 환경 변수 (이름만 적는다. 값과 비밀은 저장소에 두지 않는다)
+기본값이 없어 없으면 기동이 실패하는 항목이다. 비밀은 Secret 저장소에서 주입한다.
+- `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`(비밀)
+- `REDIS_HOST`, `REDIS_PORT`
+- `JWT_SECRET_KEY`(비밀), `JWT_ACCESS_TOKEN_VALIDITY`, `JWT_REFRESH_TOKEN_VALIDITY`
+- `GATEWAY_INTERNAL_SECRET`(비밀): 게이트웨이 헤더 검증. lambda 프로필이 `gateway.internal-secret`으로 연결한다.
+- `CARELOG_CORS_ALLOWED_ORIGINS`: 운영 허용 출처 목록(ECS와 같은 값)
+
+기본값이 있어 선택인 항목: `CARELOG_DB_SSLMODE`(기본 verify-full), `CARELOG_RDS_CA_PATH`(기본 /var/task/rds-ca.pem), `VALKEY_TLS_ENABLED`(기본 true), `VALKEY_TIMEOUT`, `VALKEY_CONNECT_TIMEOUT`.
+시험은 위 항목에 합성 값을 넣는다. 실제 값은 시험 코드에 적지 않는다.
+
 ## 안 바뀐 것
 - 기존 `test`, `check`, `bootJar`, Dockerfile, `dev-release.yml`(배포)의 동작.
 - API 응답, 인증(GatewayHeaderAuthFilter)과 조직 경계(TenantFilter, TenantContext), 암호화, 적용된 Flyway 파일.

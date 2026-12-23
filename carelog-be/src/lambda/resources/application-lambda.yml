@@ -30,6 +30,11 @@ spring:
       ssl:
         enabled: ${VALKEY_TLS_ENABLED:true}
 
+gateway:
+  # ECS는 환경 변수 GATEWAY_INTERNAL_SECRET을 relaxed 바인딩으로 gateway.internal-secret에 연결한다.
+  # Lambda 시험은 시스템 속성으로 넣으므로, 같은 값을 명시적 placeholder로 연결한다. 기본값 없음: 없으면 기동 실패.
+  internal-secret: ${GATEWAY_INTERNAL_SECRET}
+
 carelog:
   internal:
     identity-claims:
