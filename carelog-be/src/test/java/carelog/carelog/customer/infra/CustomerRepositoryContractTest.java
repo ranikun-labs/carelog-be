@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -25,6 +26,7 @@ import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 /**
  * CustomerRepository 포트 계약 테스트. 저장소 구현은 이 추상 클래스를 상속하고 훅만 제공한다.
@@ -112,6 +114,20 @@ abstract class CustomerRepositoryContractTest {
 
         assertThat(repository().findAllByOrganizationId(org)).extracting(User::getPublicId)
                 .containsExactlyInAnyOrderElementsOf(ids);
+    }
+
+    @Test
+    void 식별자로_고르면_그_조직의_고른_고객만_돌려준다() {
+        UUID first = save(org, "가", "메모");
+        UUID second = save(org, "나", null);
+        save(org, "고르지 않음", null);
+        UUID foreign = save(newOrganization(), "다른 조직", null);
+
+        assertThat(repository().findAllByOrganizationIdAndPublicIds(
+                org, Set.of(first, second, foreign, UUID.randomUUID())))
+                .extracting(User::getPublicId, User::getName)
+                .containsExactlyInAnyOrder(tuple(first, "가"), tuple(second, "나"));
+        assertThat(repository().findAllByOrganizationIdAndPublicIds(org, Set.of())).isEmpty();
     }
 
     @Test

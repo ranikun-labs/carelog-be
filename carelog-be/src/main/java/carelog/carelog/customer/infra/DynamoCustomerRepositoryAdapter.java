@@ -13,12 +13,16 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.ConcurrencyFailureException;
+import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.data.domain.AuditorAware;
 import org.springframework.stereotype.Repository;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+import software.amazon.awssdk.services.dynamodb.model.BatchGetItemRequest;
+import software.amazon.awssdk.services.dynamodb.model.BatchGetItemResponse;
 import software.amazon.awssdk.services.dynamodb.model.CancellationReason;
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
+import software.amazon.awssdk.services.dynamodb.model.KeysAndAttributes;
 import software.amazon.awssdk.services.dynamodb.model.Put;
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest;
 import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
@@ -33,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Consumer;
@@ -61,6 +66,8 @@ import java.util.function.Supplier;
 class DynamoCustomerRepositoryAdapter implements CustomerRepository {
 
     static final int MAX_ATTEMPTS = 10;
+    /** BatchGetItem 한 번에 넣을 수 있는 키 수. */
+    static final int MAX_BATCH_KEYS = 100;
     static final int MAX_ITEM_BYTES = 400 * 1024;
 
     private static final String SYSTEM = "SYSTEM";
@@ -177,6 +184,42 @@ class DynamoCustomerRepositoryAdapter implements CustomerRepository {
         return result;
     }
 
+    @Override
+    public List<User> findAllByOrganizationIdAndPublicIds(UUID organizationId, Set<UUID> publicIds) {
+        List<Map<String, AttributeValue>> keys = publicIds.stream()
+                .map(publicId -> CustomerDynamoMapper.customerKey(organizationId, publicId)).toList();
+        List<User> result = new ArrayList<>();
+        for (int from = 0; from < keys.size(); from += MAX_BATCH_KEYS) {
+            batchGet(keys.subList(from, Math.min(from + MAX_BATCH_KEYS, keys.size())))
+                    .forEach(item -> result.add(mapper.fromItem(organizationId, item)));
+        }
+        return result;
+    }
+
+    /** 응답이 16MB를 넘거나 용량이 모자라면 일부 키가 처리되지 않고 돌아온다. 빠뜨리지 않고 다시 읽는다. */
+    private List<Map<String, AttributeValue>> batchGet(List<Map<String, AttributeValue>> keys) {
+        List<Map<String, AttributeValue>> items = new ArrayList<>();
+        List<Map<String, AttributeValue>> remaining = keys;
+        int attemptsWithoutProgress = 0;
+        while (true) {
+            BatchGetItemResponse response = dynamoDb.batchGetItem(BatchGetItemRequest.builder()
+                    .requestItems(Map.of(tableName,
+                            KeysAndAttributes.builder().keys(remaining).consistentRead(true).build()))
+                    .build());
+            items.addAll(response.responses().getOrDefault(tableName, List.of()));
+            KeysAndAttributes unprocessed = response.unprocessedKeys().get(tableName);
+            if (unprocessed == null || unprocessed.keys().isEmpty()) {
+                return items;
+            }
+            attemptsWithoutProgress = unprocessed.keys().size() < remaining.size() ? 0 : attemptsWithoutProgress + 1;
+            if (attemptsWithoutProgress == MAX_ATTEMPTS) {
+                throw new TransientDataAccessResourceException("고객을 모두 읽지 못해 중단했다");
+            }
+            remaining = unprocessed.keys();
+            backOff(attemptsWithoutProgress + 1);
+        }
+    }
+
     /** 조직의 고객을 모두 읽는다. 규모의 한계는 클래스 설명을 본다. */
     @Override
     public List<User> findAllByOrganizationIdAndNameContaining(UUID organizationId, String text) {
@@ -266,11 +309,15 @@ class DynamoCustomerRepositoryAdapter implements CustomerRepository {
         if (attempt == MAX_ATTEMPTS) {
             throw new ConcurrencyFailureException("고객 저장이 다른 요청과 계속 충돌해 중단했다", cause);
         }
+        backOff(attempt);
+    }
+
+    private static void backOff(int attempt) {
         try {
             Thread.sleep(ThreadLocalRandom.current().nextLong(5, 20L * attempt));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new ConcurrencyFailureException("고객 저장 재시도 대기 중 중단되었다", e);
+            throw new ConcurrencyFailureException("고객 저장소 재시도 대기 중 중단되었다", e);
         }
     }
 }

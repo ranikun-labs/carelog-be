@@ -33,6 +33,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Function;
@@ -148,18 +149,16 @@ class DynamoRelationRepositoryAdapter implements RelationRepository {
                 .orElseThrow(DynamoRelationRepositoryAdapter::missingCustomer);
     }
 
-    /** 응답에 고객 이름이 필요하다. 관계가 여럿이면 고객을 하나씩 읽지 않고 조직의 고객을 한 번에 읽는다. */
+    /** 응답에 고객 이름이 필요하다. 이 담당자의 고객만 묶어서 읽는다. */
     @Override
     public List<Relation> findAllByOrganizationIdAndManager(UUID organizationId, User manager) {
         List<Map<String, AttributeValue>> items = queryPairs(organizationId, manager.getPublicId());
         if (items.isEmpty()) {
             return List.of();
         }
-        if (items.size() == 1) {
-            Map<String, AttributeValue> item = items.get(0);
-            return List.of(toRelation(organizationId, item, findCustomer(organizationId, uuid(item, "customerId"))));
-        }
-        Map<UUID, User> customers = customerRepository.findAllByOrganizationId(organizationId).stream()
+        Set<UUID> customerIds = items.stream().map(item -> uuid(item, "customerId")).collect(Collectors.toSet());
+        Map<UUID, User> customers = customerRepository
+                .findAllByOrganizationIdAndPublicIds(organizationId, customerIds).stream()
                 .collect(Collectors.toMap(User::getPublicId, Function.identity()));
         return items.stream().map(item -> {
             User customer = customers.get(uuid(item, "customerId"));
