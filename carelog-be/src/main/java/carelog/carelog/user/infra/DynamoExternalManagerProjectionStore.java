@@ -57,6 +57,7 @@ import java.util.concurrent.ThreadLocalRandom;
  *   <li>매니저와 영수증을 한 트랜잭션으로 쓴다. 영수증이 있어야 가입을 마친 것이다.</li>
  * </ol>
  * 중간에 끊기면 같은 요청을 다시 보내 이어 간다.
+ * PostgreSQL의 {@code users}에 같은 외부 계정이 있으면 탈퇴했더라도 가입을 충돌로 거절한다.
  *
  * <p>탈퇴는 매니저 항목에 {@code deletedAt}을 한 번만 쓴다. 매니저 항목과 가입 항목은 지우지 않는다.
  * 남아 있어야 같은 계정의 가입 재시도가 새 매니저를 만들지 못한다.
@@ -105,6 +106,12 @@ class DynamoExternalManagerProjectionStore implements ExternalManagerProjectionS
         String receipt = receiptOf(externalAccountId, userId, email, name);
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             Enrollment enrollment = findEnrollment(externalAccountId);
+            // 가입을 마친 매니저는 옛 저장소에 행이 남아 있어도 재시도가 그대로 성공한다. 마치기 전이면 옛 저장소를 먼저 본다.
+            // 옛 저장소에 있는 매니저(탈퇴 포함)에게 새 조직을 만들면 원래 조직과 갈라진다. 읽지 못하면 예외로 끝낸다.
+            if ((enrollment == null || enrollment.encryptedReceipt() == null)
+                    && localUsers.externalAccountExistsIncludingDeleted(externalAccountId)) {
+                throw new ProjectionConflictException();
+            }
             if (enrollment == null) {
                 // 로컬 계정이 남아 있는 동안 같은 ID를 외부 계정으로 다시 쓰지 않는다. 로컬 계정을 없앨 때 함께 지운다.
                 if (localUsers.localAccountExistsIncludingDeleted(externalAccountId)) {
