@@ -131,3 +131,57 @@ tasks.register('rpl64FeHttpTest', Test) {
         }
     }
 }
+
+// ---- AWS Lambda 실행 산출물 (RPL-638). ECS(bootJar)·Docker 이미지 classpath와 분리한다. ----
+// lambda source set은 main 출력과 implementation/runtimeOnly를 상속한 전용 classpath만 쓴다.
+// Lambda 전용 라이브러리(aws-serverless-java-container)는 main·bootJar·Docker 런타임에 들어가지 않는다.
+sourceSets {
+    lambda {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+    lambdaTest {
+        compileClasspath += sourceSets.main.output + sourceSets.lambda.output
+        runtimeClasspath += sourceSets.main.output + sourceSets.lambda.output
+    }
+}
+
+configurations.lambdaImplementation.extendsFrom(configurations.implementation)
+configurations.lambdaRuntimeOnly.extendsFrom(configurations.runtimeOnly)
+configurations.lambdaTestImplementation.extendsFrom(configurations.testImplementation, configurations.lambdaImplementation)
+configurations.lambdaTestRuntimeOnly.extendsFrom(configurations.testRuntimeOnly, configurations.lambdaRuntimeOnly)
+
+dependencies {
+    // Spring Boot 3.4.5와 같은 Boot 버전(3.4.5, Security 6.4.5)으로 빌드된 컨테이너 어댑터. Boot 버전은 올리지 않는다.
+    lambdaImplementation 'com.amazonaws.serverless:aws-serverless-java-container-springboot3:2.1.5'
+    lambdaImplementation 'com.amazonaws:aws-lambda-java-core:1.4.1'
+}
+
+// Lambda 시험. PR CI(lambda-pr-ci.yml)에서만 명시적으로 돈다. 기존 test·check 배선은 바꾸지 않는다.
+// Testcontainers PostgreSQL을 쓰므로 로컬에서는 Docker 데몬이 필요하다.
+tasks.register('lambdaTestTask', Test) {
+    group = 'verification'
+    description = 'API Gateway 프록시 이벤트로 Lambda 핸들러를 직접 호출하는 시험(RPL-638).'
+    testClassesDirs = sourceSets.lambdaTest.output.classesDirs
+    classpath = sourceSets.lambdaTest.runtimeClasspath
+    dependsOn tasks.named('lambdaTestClasses')
+    useJUnitPlatform()
+}
+
+// Lambda 배포 zip: 클래스·리소스는 루트, 의존성 jar는 lib/. 핸들러는 StreamLambdaHandler::handleRequest.
+// RDS CA 번들은 prod와 같은 파일을 zip 루트 rds-ca.pem으로 넣는다(lambda 프로필이 /var/task/rds-ca.pem을 읽는다).
+tasks.register('lambdaZip', Zip) {
+    group = 'build'
+    description = 'AWS Lambda 배포 zip(bootJar·Docker 이미지와 무관).'
+    dependsOn tasks.named('classes'), tasks.named('lambdaClasses')
+    archiveFileName = 'carelog-lambda.zip'
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+    from(sourceSets.main.output)
+    from(sourceSets.lambda.output)
+    from(rootProject.file('docker/rds-ca/ap-northeast-2-bundle.pem')) {
+        rename { 'rds-ca.pem' }
+    }
+    into('lib') {
+        from(configurations.lambdaRuntimeClasspath)
+    }
+}

@@ -7,7 +7,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /** Local browser origins retained for development; production CORS is owned by SecurityConfig. */
 @Configuration
-@Profile("!prod")
+@Profile("!prod & !lambda")
 public class WebConfig implements WebMvcConfigurer {
 
     private static final long MAX_AGE_SECS = 3600;
