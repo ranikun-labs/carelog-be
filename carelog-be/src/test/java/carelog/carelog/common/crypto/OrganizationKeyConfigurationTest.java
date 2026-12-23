@@ -69,12 +69,19 @@ class OrganizationKeyConfigurationTest {
     }
 
     @Test
+    void 엔드포인트가_없으면_시작에_실패한다() {
+        enabled.withPropertyValues("spring.profiles.active=test", "carelog.organization-key.dynamodb.endpoint=")
+                .run(context -> assertThat(context).getFailure().hasStackTraceContaining("엔드포인트가 필요하다"));
+    }
+
+    @Test
     void 감싸는_키가_없으면_시작에_실패한다() {
         runner.withPropertyValues(
                 "spring.profiles.active=test",
                 "carelog.organization-key.store=dynamodb",
                 "carelog.organization-key.dynamodb.table-name=t",
-                "carelog.organization-key.dynamodb.region=ap-northeast-2"
+                "carelog.organization-key.dynamodb.region=ap-northeast-2",
+                "carelog.organization-key.dynamodb.endpoint=http://localhost:8000"
         ).run(context -> assertThat(context).getFailure()
                 .hasStackTraceContaining("carelog.organization-key.local.wrapping-key"));
     }

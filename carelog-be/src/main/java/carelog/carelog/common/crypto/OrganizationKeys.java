@@ -11,11 +11,15 @@ import java.util.function.Supplier;
 /**
  * 조직 키를 꺼내 쓰는 입구. 푼 키를 정해진 시간과 개수만큼만 메모리에 둔다.
  *
- * <p>{@link #active}와 {@link #byId}는 키를 만들지 않는다. 키를 만드는 것은 {@link #createFirst}뿐이며 조직을 만들 때만 부른다.
+ * <p>{@link #active}와 {@link #byId}는 키를 만들지 않는다. 키를 만드는 것은 {@link #createFirst}뿐이며,
+ * 키를 만든 적이 없다고 확인한 조직에만 부른다.
  * 실패는 캐시에 남기지 않으므로 다음 요청이 저장소를 다시 본다.
  */
 @Slf4j
 public final class OrganizationKeys {
+
+    /** 수명이 길면 교체 뒤에도 이전 키를 오래 쓰고, 푼 키가 메모리에 오래 남는다. */
+    static final Duration MAX_TTL = Duration.ofMinutes(15);
 
     /** {@code keyId}가 null이면 "지금 쓰는 키"를 뜻한다. */
     private record CacheKey(UUID organizationId, KeyId keyId) {
@@ -31,6 +35,9 @@ public final class OrganizationKeys {
 
     OrganizationKeys(OrganizationKeyStore store, DataKeyWrapper wrapper, Duration ttl, int maxEntries,
                      LongSupplier nanoTime) {
+        if (ttl.compareTo(MAX_TTL) > 0) {
+            throw new IllegalArgumentException("조직 키 캐시 수명은 15분을 넘을 수 없다");
+        }
         this.store = store;
         this.wrapper = wrapper;
         this.cache = new ExpiringCache<>(ttl, maxEntries, nanoTime);
@@ -56,6 +63,10 @@ public final class OrganizationKeys {
         Objects.requireNonNull(organizationId, "organizationId");
         return logged(organizationId, null, () -> wrapper.unwrap(
                 store.getOrCreateFirst(organizationId, () -> wrapper.create(organizationId))));
+    }
+
+    int cachedCount() {
+        return cache.size();
     }
 
     private OrganizationKey load(UUID organizationId, KeyId keyId, Supplier<OrganizationKey> loader) {

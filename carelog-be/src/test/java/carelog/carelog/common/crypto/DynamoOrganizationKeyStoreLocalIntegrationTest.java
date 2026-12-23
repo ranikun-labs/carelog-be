@@ -142,7 +142,7 @@ class DynamoOrganizationKeyStoreLocalIntegrationTest {
 
     @Test
     void 만든_적이_없으면_읽기는_실패하고_아무것도_쓰지_않는다() {
-        assertReason(Reason.NEVER_CREATED, () -> store.getActive(organizationId));
+        assertReason(Reason.NO_KEY_ITEMS, () -> store.getActive(organizationId));
         assertReason(Reason.KEY_NOT_FOUND, () -> store.get(organizationId, someKeyId()));
         assertThat(sortKeys()).isEmpty();
     }
@@ -192,7 +192,7 @@ class DynamoOrganizationKeyStoreLocalIntegrationTest {
         UUID other = UUID.randomUUID();
 
         assertReason(Reason.KEY_NOT_FOUND, () -> store.get(other, created.keyId()));
-        assertReason(Reason.NEVER_CREATED, () -> store.getActive(other));
+        assertReason(Reason.NO_KEY_ITEMS, () -> store.getActive(other));
 
         put(other, "KEY#" + created.keyId().value(), Map.of("wrappedKey", AttributeValue.fromS(created.wrapped())));
         assertThatThrownBy(() -> wrapper.unwrap(store.get(other, created.keyId())))
