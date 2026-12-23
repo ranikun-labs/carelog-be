@@ -22,6 +22,12 @@ final class DatasourceGuard {
     static final String CA_PATH = "/var/task/rds-ca.pem";
     static final String SSL_MODE = "verify-full";
 
+    /**
+     * 주소에 확정해 넣을 CA 경로. 운영에서는 항상 {@link #CA_PATH}다.
+     * 패키지 전용 시험 seam이며 환경 변수·시스템 속성으로는 바꿀 수 없다(RPL-638). 시험이 끝나면 되돌린다.
+     */
+    static volatile String trustAnchorPath = CA_PATH;
+
     private static final String PREFIX = "jdbc:postgresql://";
     private static final String PROPERTY = "spring.datasource.url";
 
@@ -66,7 +72,7 @@ final class DatasourceGuard {
                 }
                 if (keys.stream().anyMatch(k -> k.equals("sslrootcert"))) {
                     for (String value : variants(rawValue)) {
-                        if (!value.equals(CA_PATH)) {
+                        if (!value.equals(trustAnchorPath)) {
                             throw fail("sslrootcert는 고정 CA 경로만 허용한다");
                         }
                     }
@@ -79,7 +85,7 @@ final class DatasourceGuard {
             }
         }
         kept.add("sslmode=" + SSL_MODE);
-        kept.add("sslrootcert=" + CA_PATH);
+        kept.add("sslrootcert=" + trustAnchorPath);
         return PREFIX + authority + "?" + String.join("&", kept);
     }
 
