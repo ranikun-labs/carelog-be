@@ -66,6 +66,7 @@ class DynamoManagerLookupLocalIntegrationTest extends ManagerLookupContractTest 
         tables.change(ORGANIZATIONS, enrollment(manager), "receipt", null);
 
         assertThat(store().findManagerByAccountId(manager.organizationId(), manager.externalAccountId())).isEmpty();
+        assertThat(store().findForSignIn(manager.externalAccountId())).isEmpty();
     }
 
     @Test
@@ -75,6 +76,8 @@ class DynamoManagerLookupLocalIntegrationTest extends ManagerLookupContractTest 
 
         assertThatThrownBy(() -> store().findManagerByAccountId(
                 manager.organizationId(), manager.externalAccountId())).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> store().findForSignIn(manager.externalAccountId()))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     @Test
@@ -85,6 +88,7 @@ class DynamoManagerLookupLocalIntegrationTest extends ManagerLookupContractTest 
                 .forEach(item -> tables.delete(KEYS, item));
 
         assertThat(store().findManagerByAccountId(manager.organizationId(), manager.externalAccountId())).isPresent();
+        assertThat(store().findForSignIn(manager.externalAccountId())).isPresent();
     }
 
     private static Map<String, AttributeValue> managerItem(Projection manager) {

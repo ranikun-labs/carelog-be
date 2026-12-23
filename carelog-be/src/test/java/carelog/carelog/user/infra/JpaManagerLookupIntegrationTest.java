@@ -4,6 +4,7 @@ import carelog.carelog.CarelogApplication;
 import carelog.carelog.PostgreSqlTestContainerConfiguration;
 import carelog.carelog.user.app.projection.ExternalManagerProjectionService.Projection;
 import carelog.carelog.user.app.projection.ExternalManagerProjectionStore;
+import carelog.carelog.user.domain.ManagerType;
 import carelog.carelog.user.domain.User;
 import carelog.carelog.user.domain.UserRepository;
 import carelog.carelog.user.domain.UserRole;
@@ -36,6 +37,27 @@ class JpaManagerLookupIntegrationTest extends ManagerLookupContractTest {
     @Override
     protected void delete(Projection manager) {
         jdbc.update("UPDATE users SET deleted_at = now() WHERE public_id = ?", manager.publicId());
+    }
+
+    /** 로그인 조회는 역할로 거르지 않고 저장된 역할을 그대로 돌려준다. */
+    @Test
+    void 로컬_계정도_저장된_역할_그대로_로그인_조회로_찾는다() {
+        for (UserRole role : UserRole.values()) {
+            UUID account = UUID.randomUUID();
+            jdbc.update("INSERT INTO platform_accounts (id, status, created_at, updated_at)"
+                    + " VALUES (?, 'ACTIVE', now(), now())", account);
+            User local = User.builder().name("로컬").role(role).managerType(ManagerType.PHYSICAL_THERAPIST)
+                    .userId("local-" + account).email(account + "@example.test").password("encoded").build();
+            local.assignOrganization(UUID.randomUUID());
+            local.assignAccountId(account);
+            users.saveAndFlush(local);
+
+            assertThat(store.findForSignIn(account)).get().satisfies(found -> {
+                assertThat(found.getPublicId()).isEqualTo(local.getPublicId());
+                assertThat(found.getOrganizationId()).isEqualTo(local.getOrganizationId());
+                assertThat(found.getRole()).isEqualTo(role);
+            });
+        }
     }
 
     @Test
