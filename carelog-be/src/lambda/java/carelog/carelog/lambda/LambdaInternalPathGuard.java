@@ -53,8 +53,18 @@ public final class LambdaInternalPathGuard extends OncePerRequestFilter {
         }
     }
 
+    /**
+     * 첫 세그먼트가 internal이면 거절한다. 접두사가 두 번 붙은 주소({@code /api/v1/api/v1/...})도 거절한다:
+     * StreamLambdaHandler가 한 번만 떼므로 남은 접두사는 우회 시도다.
+     */
     private static boolean startsWithInternal(List<String> segments) {
-        return !segments.isEmpty() && INTERNAL.equals(segments.get(0));
+        if (segments.isEmpty()) {
+            return false;
+        }
+        if (INTERNAL.equals(segments.get(0))) {
+            return true;
+        }
+        return segments.size() >= 2 && "api".equals(segments.get(0)) && "v1".equals(segments.get(1));
     }
 
     private static List<String> withoutPrefix(List<String> segments, List<String> prefix) {
