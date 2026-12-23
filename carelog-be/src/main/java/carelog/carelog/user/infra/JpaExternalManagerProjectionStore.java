@@ -62,12 +62,18 @@ class JpaExternalManagerProjectionStore implements ExternalManagerProjectionStor
 
     @Override
     public Optional<User> findManagerByAccountId(UUID organizationId, UUID accountId) {
+        return findForSignIn(accountId).filter(user -> isManagerOf(organizationId, user));
+    }
+
+    @Override
+    public Optional<User> findForSignIn(UUID accountId) {
         Optional<User> external = users.findByExternalAccountId(accountId);
+        if (external.isPresent()) {
+            return external;
+        }
         // 삭제된 외부 계정이 같은 ID의 로컬 계정으로 이어지지 않게 한다.
-        Optional<User> found = external.isPresent() ? external
-                : users.externalAccountExistsIncludingDeleted(accountId)
-                    ? Optional.empty() : users.findByAccountId(accountId);
-        return found.filter(user -> isManagerOf(organizationId, user));
+        return users.externalAccountExistsIncludingDeleted(accountId)
+                ? Optional.empty() : users.findByAccountId(accountId);
     }
 
     @Override

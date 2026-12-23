@@ -33,13 +33,18 @@ abstract class ManagerLookupContractTest {
         return store().findManagerByPublicId(organizationId, publicId);
     }
 
+    private Optional<User> forSignIn(UUID accountId) {
+        return store().findForSignIn(accountId);
+    }
+
     @Test
     void 가입한_매니저는_계정과_공개_ID로_바로_찾는다() {
         Projection manager = signUp();
 
         for (Optional<User> found : List.of(
                 byAccount(manager.organizationId(), manager.externalAccountId()),
-                byPublicId(manager.organizationId(), manager.publicId()))) {
+                byPublicId(manager.organizationId(), manager.publicId()),
+                forSignIn(manager.externalAccountId()))) {
             assertThat(found).get().satisfies(user -> {
                 assertThat(user.getPublicId()).isEqualTo(manager.publicId());
                 assertThat(user.getOrganizationId()).isEqualTo(manager.organizationId());
@@ -67,6 +72,9 @@ abstract class ManagerLookupContractTest {
         assertThat(byAccount(manager.organizationId(), manager.publicId())).isEmpty();
         assertThat(byPublicId(manager.organizationId(), UUID.randomUUID())).isEmpty();
         assertThat(byPublicId(manager.organizationId(), manager.externalAccountId())).isEmpty();
+        assertThat(forSignIn(UUID.randomUUID())).isEmpty();
+        assertThat(forSignIn(manager.publicId())).isEmpty();
+        assertThat(forSignIn(manager.organizationId())).isEmpty();
     }
 
     @Test
@@ -77,5 +85,6 @@ abstract class ManagerLookupContractTest {
 
         assertThat(byAccount(manager.organizationId(), manager.externalAccountId())).isEmpty();
         assertThat(byPublicId(manager.organizationId(), manager.publicId())).isEmpty();
+        assertThat(forSignIn(manager.externalAccountId())).isEmpty();
     }
 }
