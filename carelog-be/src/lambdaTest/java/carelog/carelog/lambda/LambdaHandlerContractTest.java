@@ -69,7 +69,7 @@ class LambdaHandlerContractTest {
         String name = "한글 고객 " + UUID.randomUUID().toString().substring(0, 8);
         JsonNode created = invoke(event("POST", "/api/v1/users/customers", withJson(manager),
                 "{\"displayName\":\"" + name + "\",\"customerMemo\":\"메모 한글\"}", "198.51.100.2"));
-        assertThat(created.get("statusCode").asInt()).isEqualTo(201);
+        assertThat(created.get("statusCode").asInt()).as("POST customer: %s", created.get("body")).isEqualTo(201);
         assertThat(body(created).at("/data/displayName").asText()).isEqualTo(name);
 
         JsonNode listed = invoke(event("GET", "/api/v1/users/customers", headers(manager), null, "198.51.100.2"));
@@ -99,7 +99,7 @@ class LambdaHandlerContractTest {
         String nameA = "조직A 고객 " + UUID.randomUUID();
         JsonNode created = invoke(event("POST", "/api/v1/users/customers", withJson(managerA),
                 "{\"displayName\":\"" + nameA + "\"}", "198.51.100.2"));
-        assertThat(created.get("statusCode").asInt()).isEqualTo(201);
+        assertThat(created.get("statusCode").asInt()).as("POST customer A: %s", created.get("body")).isEqualTo(201);
         String publicId = body(created).at("/data/publicId").asText();
 
         JsonNode listB = invoke(event("GET", "/api/v1/users/customers", headers(managerB), null, "198.51.100.2"));
@@ -113,10 +113,10 @@ class LambdaHandlerContractTest {
     void internalPathsStayClosedWhateverTheSourceIp() throws Exception {
         String claimsPath = "/api/v1/internal/identity/claims/" + UUID.randomUUID();
         String enrollmentPath = "/api/v1/internal/v1/identity/carelog/enrollments/" + UUID.randomUUID();
-        // null은 identity 없는 이벤트(원격 주소 127.0.0.1로 보임), 127.0.0.1과 10.x는 loopback·내부망 흉내 값이다.
-        for (String sourceIp : new String[] {null, "127.0.0.1", "10.0.0.5"}) {
+        // 127.0.0.1은 loopback 흉내, 10.x는 내부망 흉내, 203.0.113.9는 외부 주소다.
+        for (String sourceIp : new String[] {"127.0.0.1", "10.0.0.5", "203.0.113.9"}) {
             JsonNode claims = invoke(event("GET", claimsPath, managerHeaders(UUID.randomUUID(), UUID.randomUUID()), null, sourceIp));
-            assertThat(claims.get("statusCode").asInt()).as("claims from " + sourceIp).isEqualTo(403);
+            assertThat(claims.get("statusCode").asInt()).as("claims from %s: %s", sourceIp, claims.get("body")).isEqualTo(403);
             JsonNode enrollment = invoke(event("PUT", enrollmentPath, headers(), "{}", sourceIp));
             assertThat(enrollment.get("statusCode").asInt()).as("enrollment from " + sourceIp).isEqualTo(403);
         }
@@ -176,9 +176,8 @@ class LambdaHandlerContractTest {
         requestContext.put("path", path);
         requestContext.put("httpMethod", method);
         requestContext.put("resourcePath", "/{proxy+}");
-        if (sourceIp != null) {
-            requestContext.putObject("identity").put("sourceIp", sourceIp);
-        }
+        // 실제 API Gateway REST 이벤트는 identity를 항상 가진다. identity가 없는 이벤트는 컨테이너가 502로 거절한다(CI 확인).
+        requestContext.putObject("identity").put("sourceIp", sourceIp);
         return MAPPER.writeValueAsString(event);
     }
 
