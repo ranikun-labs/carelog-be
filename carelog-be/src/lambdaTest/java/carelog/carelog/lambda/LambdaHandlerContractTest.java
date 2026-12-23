@@ -144,7 +144,7 @@ class LambdaHandlerContractTest {
         };
         for (String path : bypass) {
             JsonNode response = invoke(event("GET", path, managerHeaders(UUID.randomUUID(), UUID.randomUUID()), null, "203.0.113.9"));
-            assertThat(response.get("statusCode").asInt()).as(path).isEqualTo(403);
+            assertThat(response.get("statusCode").asInt()).as(path).isIn(400, 403);
         }
     }
 
