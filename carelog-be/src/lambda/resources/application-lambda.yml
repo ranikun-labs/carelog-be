@@ -1,6 +1,13 @@
 # AWS Lambda 실행 프로필(RPL-638). ECS의 prod 프로필과 같은 API·CORS·문서 노출 설정을 유지하고,
 # Lambda 제약(단일 리스너, Flyway 기동 실행 금지, 실행 환경당 작은 DB 풀)만 바꾼다.
 # 프로필 이름을 prod로 쓰지 않는 이유: prod는 /run/secrets configtree를 필수로 읽어 Lambda 파일시스템에서 기동이 실패한다.
+# 컨테이너 라이브러리는 이벤트 path를 그대로 쓰고 server.servlet.context-path를 적용하지 않는다(CI 확인: /api/v1 경로가
+# 컨트롤러에 매핑되지 않아 NoResourceFoundException → 500). 그래서 Lambda의 context path는 비운다.
+# 외부 URL의 /api/v1 접두사는 API Gateway의 base path 매핑이 제거해서 전달해야 한다(docs/lambda-runtime.md 참고).
+server:
+  servlet:
+    context-path: ""
+
 spring:
   flyway:
     # 기동 때 마이그레이션을 실행하지 않는다. 스키마는 ECS 배포의 migration 단계가 먼저 적용한다.
