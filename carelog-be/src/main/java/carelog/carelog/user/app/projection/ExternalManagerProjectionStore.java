@@ -39,4 +39,24 @@ public interface ExternalManagerProjectionStore {
 
     /** 공개 ID로 찾은 매니저. 조직과 삭제 조건, 돌려주는 값의 제한은 {@link #findManagerByAccountId}와 같다. */
     Optional<User> findManagerByPublicId(UUID organizationId, UUID publicId);
+
+    /**
+     * 로그인 ID가 본인 것일 때만 본인 정보를 돌려준다. 남의 것이거나 없는 값이면 똑같이 빈 값이다.
+     * 저장된 값을 풀지 못하면 빈 값이 아니라 예외다.
+     */
+    Optional<User> findOwnProfileByUserId(Requester requester, String userId);
+
+    /**
+     * 이메일이 본인 것일 때만 본인 정보를 돌려준다. 나머지는 {@link #findOwnProfileByUserId}와 같다.
+     * DynamoDB 구현은 로그인 ID를 저장하지 않으므로 {@code userId}가 비어 있다.
+     */
+    Optional<User> findOwnProfileByEmail(Requester requester, String email);
+
+    /** 본인 계정을 논리 삭제한다. 이미 탈퇴했거나 본인이 아니면 {@link Withdrawal#NOT_FOUND}다. */
+    Withdrawal withdraw(Requester requester, UUID publicId);
+
+    /** 로그인한 사람. 확인되지 않은 요청이면 값이 비어 있을 수 있고, 그때는 누구의 본인도 아니다. */
+    record Requester(UUID organizationId, UUID accountId, UUID publicId) {}
+
+    enum Withdrawal { WITHDRAWN, NOT_FOUND, NOT_A_MANAGER }
 }

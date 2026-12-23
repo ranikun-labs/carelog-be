@@ -103,6 +103,15 @@ public class User extends TenantBaseEntity {
         return user;
     }
 
+    /** 저장소에 있던 값으로 외부 계정 담당자를 다시 만든다. JPA가 아닌 담당자 저장소 어댑터만 쓴다. */
+    public static User restoreExternalManager(UUID publicId, UUID organizationId, UUID externalAccountId,
+                                              String userId, String email, String name, ManagerType managerType) {
+        User manager = externalManager(externalAccountId, userId, email, name, organizationId);
+        manager.publicId = publicId;
+        manager.managerType = managerType;
+        return manager;
+    }
+
     /** 저장소에 있던 값으로 고객을 다시 만든다. JPA가 아닌 고객 저장소 어댑터만 쓴다. */
     public static User restoreCustomer(
             UUID publicId, UUID organizationId, String name, String customerMemo,
