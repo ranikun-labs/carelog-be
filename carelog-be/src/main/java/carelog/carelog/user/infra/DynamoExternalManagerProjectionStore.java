@@ -1,0 +1,295 @@
+package carelog.carelog.user.infra;
+
+import carelog.carelog.common.crypto.FieldCipher;
+import carelog.carelog.common.crypto.FieldKind;
+import carelog.carelog.common.crypto.FieldLocation;
+import carelog.carelog.common.crypto.OrganizationKey;
+import carelog.carelog.common.crypto.OrganizationKeys;
+import carelog.carelog.organization.app.OrganizationKeyProvisioner;
+import carelog.carelog.organization.infra.DynamoOrganizationRepository;
+import carelog.carelog.organization.infra.OrganizationDynamoDbConfiguration;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionService.Projection;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionService.ProjectionConflictException;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionStore;
+import carelog.carelog.user.domain.ManagerType;
+import carelog.carelog.user.domain.UserRepository;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Repository;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
+import software.amazon.awssdk.services.dynamodb.model.Put;
+import software.amazon.awssdk.services.dynamodb.model.TransactWriteItem;
+import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest;
+import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
+import software.amazon.awssdk.services.dynamodb.model.Update;
+
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
+import java.util.Base64;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+
+/**
+ * 매니저 투영의 DynamoDB 구현. 기본값은 꺼져 있다({@code carelog.organization.store=dynamodb}일 때만 생성).
+ *
+ * <pre>
+ * pk=PRINCIPAL#&lt;외부 계정&gt;  sk=ENROLLMENT            조직 ID, 매니저 publicId, 영수증(가입을 마친 뒤에만)
+ * pk=ORG#&lt;조직&gt;            sk=ORGANIZATION          {@link DynamoOrganizationRepository}
+ * pk=ORG#&lt;조직&gt;            sk=MANAGER#&lt;publicId&gt;    제품이 쓰는 프로필
+ * </pre>
+ *
+ * <p>가입 순서
+ * <ol>
+ *   <li>조직 항목과 가입 항목을 한 트랜잭션으로 만든다. 이때 조직 ID와 publicId가 정해지고 재시도해도 바뀌지 않는다.</li>
+ *   <li>조직의 첫 키를 만들고 기록한다.</li>
+ *   <li>매니저와 영수증을 한 트랜잭션으로 쓴다. 영수증이 있어야 가입을 마친 것이다.</li>
+ * </ol>
+ * 중간에 끊기면 같은 요청을 다시 보내 이어 간다.
+ *
+ * <p>로그인 ID, 비밀번호, 로컬 계정 연결은 저장하지 않는다. 영수증에는 최초 입력의 해시만 암호화해 담는다.
+ */
+@Repository
+@ConditionalOnProperty(prefix = "carelog.organization", name = "store", havingValue = "dynamodb")
+class DynamoExternalManagerProjectionStore implements ExternalManagerProjectionStore {
+
+    private static final int MAX_ATTEMPTS = 10;
+    private static final Set<String> LOST_RACE = Set.of("ConditionalCheckFailed", "TransactionConflict");
+    private static final String ORGANIZATION_ID = "organizationId";
+    private static final String PUBLIC_ID = "publicId";
+    private static final String RECEIPT = "receipt";
+
+    private final DynamoDbClient dynamoDb;
+    private final String tableName;
+    private final Clock clock;
+    private final DynamoOrganizationRepository organizations;
+    private final OrganizationKeyProvisioner keyProvisioner;
+    private final OrganizationKeys keys;
+    private final UserRepository localUsers;
+    private final FieldCipher cipher = new FieldCipher();
+
+    DynamoExternalManagerProjectionStore(
+            @Qualifier(OrganizationDynamoDbConfiguration.CLIENT_BEAN) DynamoDbClient dynamoDb,
+            @Value("${carelog.organization.dynamodb.table-name}") String tableName,
+            Clock clock,
+            DynamoOrganizationRepository organizations,
+            OrganizationKeyProvisioner keyProvisioner,
+            OrganizationKeys keys,
+            UserRepository localUsers
+    ) {
+        this.dynamoDb = dynamoDb;
+        this.tableName = tableName;
+        this.clock = clock;
+        this.organizations = organizations;
+        this.keyProvisioner = keyProvisioner;
+        this.keys = keys;
+        this.localUsers = localUsers;
+    }
+
+    @Override
+    public Projection project(UUID externalAccountId, String userId, String email, String name) {
+        String receipt = receiptOf(externalAccountId, userId, email, name);
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            Enrollment enrollment = findEnrollment(externalAccountId);
+            if (enrollment == null) {
+                // 로컬 계정이 남아 있는 동안 같은 ID를 외부 계정으로 다시 쓰지 않는다. 로컬 계정을 없앨 때 함께 지운다.
+                if (localUsers.localAccountExistsIncludingDeleted(externalAccountId)) {
+                    throw new ProjectionConflictException();
+                }
+                enrollment = begin(externalAccountId);
+            }
+            if (enrollment != null) {
+                if (enrollment.encryptedReceipt() != null) {
+                    return replay(enrollment, receipt);
+                }
+                OrganizationKey key = keyProvisioner.ensureFirstKey(enrollment.organizationId());
+                if (complete(enrollment, key, receipt, email, name)) {
+                    return enrollment.toProjection();
+                }
+            }
+            backOff(attempt);
+        }
+        throw new IllegalStateException("매니저 투영이 다른 요청과 계속 겹쳐 마치지 못했다");
+    }
+
+    private Projection replay(Enrollment enrollment, String receipt) {
+        Map<String, AttributeValue> manager = getItem(managerKey(enrollment));
+        if (manager.isEmpty()) {
+            throw new IllegalStateException("영수증은 있는데 매니저 항목이 없다");
+        }
+        if (manager.containsKey("deletedAt")) {
+            throw new ProjectionConflictException();
+        }
+        keyProvisioner.requireExistingKey(enrollment.organizationId());
+        OrganizationKey key = keys.byId(
+                enrollment.organizationId(), FieldCipher.keyIdOf(enrollment.encryptedReceipt()));
+        String initial = cipher.decrypt(
+                key, enrollment.at(FieldKind.MANAGER_ENROLLMENT_RECEIPT), enrollment.encryptedReceipt());
+        if (!initial.equals(receipt)) {
+            throw new ProjectionConflictException();
+        }
+        return enrollment.toProjection();
+    }
+
+    /** @return 다른 요청이 먼저 만들었으면 null */
+    private Enrollment begin(UUID externalAccountId) {
+        Enrollment enrollment = new Enrollment(externalAccountId, UUID.randomUUID(), UUID.randomUUID(), null);
+        boolean written = write(
+                organizations.newOrganization(enrollment.organizationId()),
+                putIfAbsent(Map.of(
+                        "pk", s("PRINCIPAL#" + externalAccountId),
+                        "sk", s("ENROLLMENT"),
+                        ORGANIZATION_ID, s(enrollment.organizationId().toString()),
+                        PUBLIC_ID, s(enrollment.publicId().toString()),
+                        "createdAt", now())));
+        return written ? enrollment : null;
+    }
+
+    /** @return 다른 요청이 먼저 마쳤으면 false */
+    private boolean complete(Enrollment enrollment, OrganizationKey key, String receipt, String email, String name) {
+        Map<String, AttributeValue> managerKey = managerKey(enrollment);
+        AttributeValue now = now();
+        return write(
+                organizations.requireFirstKeyRecorded(enrollment.organizationId()),
+                putIfAbsent(Map.of(
+                        "pk", managerKey.get("pk"),
+                        "sk", managerKey.get("sk"),
+                        ORGANIZATION_ID, s(enrollment.organizationId().toString()),
+                        PUBLIC_ID, s(enrollment.publicId().toString()),
+                        "externalAccountId", s(enrollment.externalAccountId().toString()),
+                        "managerType", s(ManagerType.PHYSICAL_THERAPIST.name()),
+                        "name", s(cipher.encrypt(key, enrollment.at(FieldKind.MANAGER_NAME), name)),
+                        "email", s(cipher.encrypt(key, enrollment.at(FieldKind.MANAGER_EMAIL), email)),
+                        "createdAt", now,
+                        "updatedAt", now)),
+                TransactWriteItem.builder().update(Update.builder()
+                        .tableName(tableName)
+                        .key(enrollmentKey(enrollment.externalAccountId()))
+                        .updateExpression("SET " + RECEIPT + " = :receipt")
+                        .conditionExpression("organizationId = :organizationId AND publicId = :publicId"
+                                + " AND attribute_not_exists(" + RECEIPT + ")")
+                        .expressionAttributeValues(Map.of(
+                                ":receipt", s(cipher.encrypt(
+                                        key, enrollment.at(FieldKind.MANAGER_ENROLLMENT_RECEIPT), receipt)),
+                                ":organizationId", s(enrollment.organizationId().toString()),
+                                ":publicId", s(enrollment.publicId().toString())))
+                        .build()).build());
+    }
+
+    /** 요청 토큰을 고정해, 저장된 뒤 응답만 유실돼도 SDK 재시도가 같은 결과를 받게 한다. */
+    private boolean write(TransactWriteItem... items) {
+        try {
+            dynamoDb.transactWriteItems(TransactWriteItemsRequest.builder()
+                    .clientRequestToken(UUID.randomUUID().toString())
+                    .transactItems(items)
+                    .build());
+            return true;
+        } catch (TransactionCanceledException e) {
+            if (e.cancellationReasons().stream().anyMatch(reason -> LOST_RACE.contains(reason.code()))) {
+                return false;
+            }
+            throw e;
+        }
+    }
+
+    private TransactWriteItem putIfAbsent(Map<String, AttributeValue> item) {
+        return TransactWriteItem.builder().put(Put.builder()
+                .tableName(tableName)
+                .item(item)
+                .conditionExpression("attribute_not_exists(pk)")
+                .build()).build();
+    }
+
+    private Enrollment findEnrollment(UUID externalAccountId) {
+        Map<String, AttributeValue> item = getItem(enrollmentKey(externalAccountId));
+        if (item.isEmpty()) {
+            return null;
+        }
+        return new Enrollment(externalAccountId,
+                UUID.fromString(required(item, ORGANIZATION_ID)),
+                UUID.fromString(required(item, PUBLIC_ID)),
+                item.containsKey(RECEIPT) ? required(item, RECEIPT) : null);
+    }
+
+    private Map<String, AttributeValue> getItem(Map<String, AttributeValue> key) {
+        return dynamoDb.getItem(GetItemRequest.builder()
+                .tableName(tableName)
+                .key(key)
+                .consistentRead(true)
+                .build()).item();
+    }
+
+    private static String required(Map<String, AttributeValue> item, String name) {
+        AttributeValue value = item.get(name);
+        if (value == null || value.s() == null || value.s().isBlank()) {
+            throw new IllegalStateException("가입 항목을 읽을 수 없다: " + name);
+        }
+        return value.s();
+    }
+
+    private static Map<String, AttributeValue> enrollmentKey(UUID externalAccountId) {
+        return Map.of("pk", s("PRINCIPAL#" + externalAccountId), "sk", s("ENROLLMENT"));
+    }
+
+    private static Map<String, AttributeValue> managerKey(Enrollment enrollment) {
+        return Map.of(
+                "pk", s(DynamoOrganizationRepository.partitionKey(enrollment.organizationId())),
+                "sk", s("MANAGER#" + enrollment.publicId()));
+    }
+
+    private AttributeValue now() {
+        return s(clock.instant().toString());
+    }
+
+    private static AttributeValue s(String value) {
+        return AttributeValue.fromS(value);
+    }
+
+    /** 최초 입력이 같은지만 비교할 수 있는 값. 길이를 함께 넣어 값의 경계가 달라지면 결과도 달라진다. */
+    private static String receiptOf(UUID externalAccountId, String userId, String email, String name) {
+        try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            DataOutputStream out = new DataOutputStream(bytes);
+            for (String value : new String[]{externalAccountId.toString(), userId, email, name}) {
+                out.writeInt(value.length());
+                out.writeChars(value);
+            }
+            return Base64.getEncoder().encodeToString(
+                    MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void backOff(int attempt) {
+        try {
+            Thread.sleep(ThreadLocalRandom.current().nextLong(5, 20L * attempt));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("매니저 투영이 중단됐다", e);
+        }
+    }
+
+    /** @param encryptedReceipt 가입을 마치기 전이면 null */
+    private record Enrollment(UUID externalAccountId, UUID organizationId, UUID publicId, String encryptedReceipt) {
+
+        FieldLocation at(FieldKind kind) {
+            return FieldLocation.topLevel(organizationId, publicId, kind);
+        }
+
+        Projection toProjection() {
+            return new Projection(externalAccountId, publicId, organizationId);
+        }
+    }
+}
