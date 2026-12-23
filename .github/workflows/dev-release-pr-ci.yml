@@ -33,3 +33,12 @@ jobs:
         run: printf 'api.version=1.44\n' > "$HOME/.docker-java.properties"
       - name: Run Carelog backend tests
         run: ./gradlew :carelog-be:test --no-daemon --stacktrace --console=plain
+      # RPL-638: Lambda 실행 산출물 검증. 기존 test 단계와 권한·트리거는 바꾸지 않고 단계만 덧붙인다.
+      # Lambda 시험은 Testcontainers PostgreSQL을 쓴다(hosted runner의 Docker 사용).
+      - name: Run Lambda handler tests (RPL-638)
+        run: ./gradlew :carelog-be:lambdaTestTask --no-daemon --stacktrace --console=plain
+      - name: Build Lambda zip (RPL-638)
+        run: |
+          ./gradlew :carelog-be:lambdaZip --no-daemon --stacktrace --console=plain
+          ls -l carelog-be/build/distributions/carelog-lambda.zip
+          unzip -l carelog-be/build/distributions/carelog-lambda.zip | tail -1
