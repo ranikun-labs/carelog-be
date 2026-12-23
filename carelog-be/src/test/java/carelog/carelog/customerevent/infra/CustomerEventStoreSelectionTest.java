@@ -1,6 +1,8 @@
 package carelog.carelog.customerevent.infra;
 
 import carelog.carelog.common.config.audit.AuditorAwareImpl;
+import carelog.carelog.common.crypto.OrganizationKeys;
+import carelog.carelog.common.crypto.TestOrganizationKeys;
 import carelog.carelog.common.idempotency.IdempotentCreateExecutor;
 import carelog.carelog.customerevent.domain.CustomerEventRepository;
 import carelog.carelog.user.domain.UserRepository;
@@ -36,6 +38,7 @@ class CustomerEventStoreSelectionTest {
             .withBean(CustomerEventJpaRepository.class, () -> mock(CustomerEventJpaRepository.class))
             .withBean(IdempotentCreateExecutor.class, () -> mock(IdempotentCreateExecutor.class))
             .withBean(UserRepository.class, () -> mock(UserRepository.class))
+            .withBean(OrganizationKeys.class, TestOrganizationKeys::forAnyOrganization)
             .withBean(Clock.class, Clock::systemDefaultZone)
             .withBean("auditorAware", AuditorAware.class, AuditorAwareImpl::new);
 

@@ -1,5 +1,6 @@
 package carelog.carelog.customerevent.infra;
 
+import carelog.carelog.common.crypto.TestOrganizationKeys;
 import carelog.carelog.common.config.audit.AuditorAwareImpl;
 import carelog.carelog.common.idempotency.IdempotencyKeyReusedException;
 import carelog.carelog.common.idempotency.IdempotencyOperation;
@@ -50,7 +51,7 @@ class DynamoCustomerEventRepositoryAdapterTest {
             org, UUID.randomUUID(), IdempotencyOperation.CUSTOMER_EVENT_CREATE, "key");
     private final DynamoDbClient dynamoDb = mock(DynamoDbClient.class);
     private final DynamoCustomerEventRepositoryAdapter adapter = new DynamoCustomerEventRepositoryAdapter(
-            dynamoDb, "table", Clock.systemUTC(), new AuditorAwareImpl(), mock(UserRepository.class));
+            dynamoDb, "table", Clock.systemUTC(), new AuditorAwareImpl(), mock(UserRepository.class), TestOrganizationKeys.forAnyOrganization());
     private final AtomicInteger built = new AtomicInteger();
 
     @BeforeEach

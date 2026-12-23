@@ -1,5 +1,6 @@
 package carelog.carelog.customerevent.infra;
 
+import carelog.carelog.common.crypto.TestOrganizationKeys;
 import carelog.carelog.common.config.audit.AuditorAwareImpl;
 import carelog.carelog.common.idempotency.IdempotencyFingerprint;
 import carelog.carelog.common.idempotency.IdempotencyKeyReusedException;
@@ -62,7 +63,7 @@ class DynamoCustomerEventUncertainWriteIntegrationTest {
                 .httpClient(http)
                 .build();
         adapter = new DynamoCustomerEventRepositoryAdapter(
-                client, table.name, Clock.systemUTC(), new AuditorAwareImpl(), mock(UserRepository.class));
+                client, table.name, Clock.systemUTC(), new AuditorAwareImpl(), mock(UserRepository.class), TestOrganizationKeys.forAnyOrganization());
     }
 
     @AfterAll

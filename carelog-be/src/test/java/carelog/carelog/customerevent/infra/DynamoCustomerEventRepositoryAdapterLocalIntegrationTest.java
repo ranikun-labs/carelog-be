@@ -1,5 +1,8 @@
 package carelog.carelog.customerevent.infra;
 
+import carelog.carelog.common.crypto.OrganizationKeyException;
+import carelog.carelog.common.crypto.OrganizationKeys;
+import carelog.carelog.common.crypto.TestOrganizationKeys;
 import carelog.carelog.common.config.audit.AuditorAwareImpl;
 import carelog.carelog.common.idempotency.IdempotencyFingerprint;
 import carelog.carelog.common.idempotency.IdempotencyOperation;
@@ -23,6 +26,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -30,6 +34,7 @@ import static org.mockito.Mockito.when;
 class DynamoCustomerEventRepositoryAdapterLocalIntegrationTest extends CustomerEventRepositoryContractTest {
 
     private static LocalCustomerEventTable table;
+    private static final OrganizationKeys KEYS = TestOrganizationKeys.forAnyOrganization();
 
     // 고객은 아직 PostgreSQL에 있으므로 고객 조회만 대역으로 둔다.
     private final UserRepository userRepository = mock(UserRepository.class);
@@ -47,7 +52,7 @@ class DynamoCustomerEventRepositoryAdapterLocalIntegrationTest extends CustomerE
     @Override
     protected CustomerEventRepository repository() {
         return new DynamoCustomerEventRepositoryAdapter(
-                table.client, table.name, Clock.systemUTC(), new AuditorAwareImpl(), userRepository);
+                table.client, table.name, Clock.systemUTC(), new AuditorAwareImpl(), userRepository, KEYS);
     }
 
     @Override
@@ -72,7 +77,7 @@ class DynamoCustomerEventRepositoryAdapterLocalIntegrationTest extends CustomerE
     }
 
     @Test
-    void 메모_제목_고객_이름은_키와_멱등_기록에_들어가지_않는다() {
+    void 메모_제목_고객_이름은_저장된_어떤_값에도_원문으로_남지_않는다() {
         UUID org = UUID.randomUUID();
         User customer = User.builder().name("비밀이름").role(UserRole.CUSTOMER).build();
         customer.assignOrganization(org);
@@ -89,13 +94,29 @@ class DynamoCustomerEventRepositoryAdapterLocalIntegrationTest extends CustomerE
                 .toList();
 
         assertThat(items).hasSize(2).allSatisfy(item -> {
-            assertThat(item.toString()).doesNotContain("비밀이름");
-            assertThat(item).allSatisfy((name, value) -> {
-                if (!name.equals("note") && !name.equals("descriptor")) {
-                    assertThat(value.toString()).doesNotContain("비밀");
-                }
-            });
+            assertThat(item.toString()).doesNotContain("비밀");
         });
-        assertThat(items).filteredOn(item -> item.containsKey("note")).hasSize(1);
+        assertThat(items).filteredOn(item -> item.containsKey("note")).singleElement().satisfies(item -> {
+            assertThat(item.get("note").s()).startsWith("ce1:");
+            assertThat(item.get("descriptor").s()).startsWith("ce1:");
+        });
+    }
+
+    @Test
+    void 조직_키가_없으면_저장하지_않는다() {
+        UUID org = UUID.randomUUID();
+        CustomerEvent event = CustomerEvent.createPlanned(
+                newCustomer(org), OffsetDateTime.parse("2026-08-20T10:00:00+09:00"), null, null);
+        event.assignOrganization(org);
+        CustomerEventRepository keyless = new DynamoCustomerEventRepositoryAdapter(
+                table.client, table.name, Clock.systemUTC(), new AuditorAwareImpl(), userRepository,
+                TestOrganizationKeys.withoutKeys());
+
+        assertThatThrownBy(() -> keyless.create(
+                IdempotencyScope.of(org, UUID.randomUUID(), IdempotencyOperation.CUSTOMER_EVENT_CREATE, "k"),
+                IdempotencyFingerprint.calculate("test"), () -> event))
+                .isInstanceOf(OrganizationKeyException.class);
+
+        assertThat(repository().findByOrganizationIdAndPublicId(org, event.getPublicId())).isEmpty();
     }
 }

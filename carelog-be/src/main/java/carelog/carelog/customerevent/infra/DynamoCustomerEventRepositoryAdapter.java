@@ -1,5 +1,6 @@
 package carelog.carelog.customerevent.infra;
 
+import carelog.carelog.common.crypto.OrganizationKeys;
 import carelog.carelog.common.idempotency.IdempotencyKeyReusedException;
 import carelog.carelog.common.idempotency.IdempotencyScope;
 import carelog.carelog.customerevent.domain.CustomerEvent;
@@ -44,6 +45,7 @@ import java.util.function.Supplier;
  *   <li>응답 유실: 쓰기마다 요청 토큰을 붙인다. SDK 재시도는 같은 토큰을 보내므로 이미 저장된 쓰기를 성공으로 돌려받는다
  *       (토큰 유효 시간 10분). 우리 코드의 재시도는 새 토큰을 쓴다. SDK 재시도까지 실패하면 결과를 알 수 없으므로
  *       성공·중복·충돌로 바꾸지 않고 SDK 오류를 그대로 던진다.</li>
+ *   <li>제목과 메모는 조직 키로 암호화해 저장한다({@link CustomerEventItemCipher}). 조직 키 보관을 함께 켜야 시작한다.</li>
  *   <li>조회: 조직 파티션 안에서만 강한 일관성으로 읽는다. Scan은 쓰지 않는다.</li>
  * </ul>
  *
@@ -65,19 +67,22 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
     private final Clock clock;
     private final AuditorAware<String> auditorAware;
     private final UserRepository userRepository;
+    private final CustomerEventItemCipher itemCipher;
 
     DynamoCustomerEventRepositoryAdapter(
             @Qualifier(CustomerEventDynamoDbConfiguration.CLIENT_BEAN) DynamoDbClient dynamoDb,
             @Value("${carelog.customer-event.dynamodb.table-name}") String tableName,
             Clock clock,
             AuditorAware<String> auditorAware,
-            UserRepository userRepository
+            UserRepository userRepository,
+            OrganizationKeys organizationKeys
     ) {
         this.dynamoDb = dynamoDb;
         this.tableName = tableName;
         this.clock = clock;
         this.auditorAware = auditorAware;
         this.userRepository = userRepository;
+        this.itemCipher = new CustomerEventItemCipher(organizationKeys);
     }
 
     @Override
@@ -139,7 +144,7 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
         return List.of(
                 putIfAbsent(CustomerEventDynamoMapper.idempotencyItem(
                         scope, requestFingerprint, event.getPublicId(), now)),
-                putIfAbsent(CustomerEventDynamoMapper.toItem(event, 1)));
+                putIfAbsent(itemCipher.seal(CustomerEventDynamoMapper.toItem(event, 1))));
     }
 
     /** 부를 때마다 새 요청 토큰을 쓴다. 같은 토큰은 한 번의 호출 안에서 일어나는 SDK 재시도에만 쓰인다. */
@@ -184,17 +189,19 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
     @Override
     public Optional<CustomerEvent> findByOrganizationIdAndPublicId(UUID organizationId, UUID publicId) {
         Map<String, AttributeValue> item = getItem(CustomerEventDynamoMapper.eventKey(organizationId, publicId));
-        return item.isEmpty() ? Optional.empty() : Optional.of(toEventOf(organizationId, item));
+        return item.isEmpty() ? Optional.empty() : Optional.of(toEventOf(organizationId, itemCipher.open(item)));
     }
 
     @Override
     public Optional<CustomerEvent> update(UUID organizationId, UUID publicId, Consumer<CustomerEvent> change) {
         for (int attempt = 1; ; attempt++) {
-            Map<String, AttributeValue> current =
+            Map<String, AttributeValue> stored =
                     getItem(CustomerEventDynamoMapper.eventKey(organizationId, publicId));
-            if (current.isEmpty()) {
+            if (stored.isEmpty()) {
                 return Optional.empty();
             }
+            // 암호문은 쓸 때마다 달라지므로, 바뀐 내용이 있는지는 푼 값끼리 비교한다.
+            Map<String, AttributeValue> current = itemCipher.open(stored);
             CustomerEvent event = toEventOf(organizationId, current);
             long version = CustomerEventDynamoMapper.version(current);
             change.accept(event);
@@ -205,7 +212,7 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
             event.recordAudit(event.getCreatedAt(), OffsetDateTime.now(clock), event.getCreatedBy(), currentAuditor());
             try {
                 write(List.of(putIfVersion(
-                        CustomerEventDynamoMapper.toItem(event, version + 1),
+                        itemCipher.seal(CustomerEventDynamoMapper.toItem(event, version + 1)),
                         current.get(CustomerEventDynamoMapper.VERSION))));
                 return Optional.of(event);
             } catch (TransactionCanceledException e) {
@@ -247,7 +254,8 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
         }
         return queryBetween(organizationId, CustomerEventDynamoMapper.CUSTOMER_SCHEDULE_INDEX,
                 CustomerEventDynamoMapper.CUSTOMER_SCHEDULE_KEY,
-                CustomerEventDynamoMapper.customerPrefix(customerPublicId), from, to, limit);
+                CustomerEventDynamoMapper.customerPrefix(customerPublicId), from, to, limit)
+                .stream().map(event -> requireCustomer(event, customerPublicId)).toList();
     }
 
     @Override
@@ -263,7 +271,16 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
                         ":pk", pk(organizationId),
                         ":prefix", CustomerEventDynamoMapper.s(
                                 CustomerEventDynamoMapper.customerPrefix(customerPublicId))))
-                .scanIndexForward(false), limit);
+                .scanIndexForward(false), limit)
+                .stream().map(event -> requireCustomer(event, customerPublicId)).toList();
+    }
+
+    /** 고객을 지정한 조회에 다른 고객의 일정이 섞이면 돌려주지 않고 실패한다. */
+    private static CustomerEvent requireCustomer(CustomerEvent event, UUID customerPublicId) {
+        if (!event.getCustomer().getPublicId().equals(customerPublicId)) {
+            throw new IllegalStateException("조회 결과가 요청한 고객의 일정이 아니다");
+        }
+        return event;
     }
 
     /** 고객은 아직 PostgreSQL에 있다. 삭제된 고객의 목록은 비어야 하므로 고객이 살아 있는지 먼저 확인한다. */
@@ -294,7 +311,7 @@ class DynamoCustomerEventRepositoryAdapter implements CustomerEventRepository {
         do {
             QueryResponse response = dynamoDb.query(
                     request.limit(limit - result.size()).exclusiveStartKey(startKey).build());
-            response.items().forEach(item -> result.add(toEventOf(organizationId, item)));
+            response.items().forEach(item -> result.add(toEventOf(organizationId, itemCipher.open(item))));
             startKey = response.hasLastEvaluatedKey() ? response.lastEvaluatedKey() : null;
         } while (startKey != null && !startKey.isEmpty() && result.size() < limit);
         return result;
