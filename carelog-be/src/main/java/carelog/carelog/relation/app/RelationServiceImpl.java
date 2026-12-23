@@ -5,6 +5,7 @@ import carelog.carelog.common.web.exception.*;
 import carelog.carelog.customer.domain.CustomerRepository;
 import carelog.carelog.relation.domain.*;
 import carelog.carelog.relation.web.dto.*;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionStore;
 import carelog.carelog.user.domain.*;
 import lombok.*;
 import org.springframework.stereotype.*;
@@ -18,23 +19,12 @@ import java.util.*;
 public class RelationServiceImpl implements RelationService {
 
     private final RelationRepository relationRepository;
-    private final UserRepository userRepository;
+    private final ExternalManagerProjectionStore managers;
     private final CustomerRepository customerRepository;
 
-    private User findUserById(Long userId) {
-        return userRepository.findById(userId)
-                .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
-    }
-
     private User resolveManager(UserPrincipal principal) {
-        UUID accountId = principal.getAccountId();
-        Optional<User> external = userRepository.findByExternalAccountId(accountId);
-        Optional<User> resolved = external.isPresent() ? external
-                : userRepository.externalAccountExistsIncludingDeleted(accountId)
-                    ? Optional.empty() : userRepository.findByAccountId(accountId);
-        return resolved.filter(user -> user.getRole() == UserRole.MANAGER
-                        && Objects.equals(user.getOrganizationId(), principal.getOrganizationId())
-                        && Objects.equals(user.getPublicId(), principal.getPublicId()))
+        return managers.findManagerByAccountId(principal.getOrganizationId(), principal.getAccountId())
+                .filter(manager -> manager.getPublicId().equals(principal.getPublicId()))
                 .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
     }
 
@@ -86,12 +76,12 @@ public class RelationServiceImpl implements RelationService {
             throw new CustomException(ExceptionStatus.ACCESS_DENIED);
         }
 
-        User manager = userRepository.findByPublicId(managerPublicId)
+        User manager = managers.findManagerByPublicId(userDetails.getOrganizationId(), managerPublicId)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
-        // 고객이 아닌 사용자 ID가 오면 "관계 없음"으로 답하던 기존 응답을 지키려고 users도 확인한다.
+        // 고객이 아니라 매니저의 ID가 오면 "관계 없음"으로 답하던 기존 응답을 지키려고 매니저도 확인한다.
         User customer = customerRepository.findByOrganizationIdAndPublicId(
                         userDetails.getOrganizationId(), customerPublicId)
-                .or(() -> userRepository.findByPublicId(customerPublicId))
+                .or(() -> managers.findManagerByPublicId(userDetails.getOrganizationId(), customerPublicId))
                 .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
         Relation relation = relationRepository.findByManagerAndCustomer(manager, customer)
                 .orElseThrow(() -> new CustomException(ExceptionStatus.RELATION_NOT_FOUND));

@@ -2,9 +2,8 @@ package carelog.carelog.relation.infra;
 
 import carelog.carelog.CarelogApplication;
 import carelog.carelog.PostgreSqlTestContainerConfiguration;
-import carelog.carelog.common.crypto.OrganizationKeys;
-import carelog.carelog.user.domain.User;
-import carelog.carelog.user.domain.UserRepository;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionService;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionService.Projection;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -36,6 +35,7 @@ import software.amazon.awssdk.services.dynamodb.model.ScalarAttributeType;
 import java.net.URI;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -49,7 +49,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** 고객과 관계를 함께 DynamoDB로 켠 실제 앱에서 관계 API와 접근 판정이 같은지 확인한다. 담당자는 아직 PostgreSQL에서 확인하므로 직접 넣는다. */
+/** 가입, 고객, 관계를 모두 DynamoDB로 켠 실제 앱에서 관계 API와 접근 판정이 같은지 확인한다. */
 @SpringBootTest(classes = CarelogApplication.class)
 @ActiveProfiles("test")
 @Import(PostgreSqlTestContainerConfiguration.class)
@@ -62,8 +62,7 @@ class RelationDynamoStoreApiIntegrationTest {
 
     @Autowired private MockMvc mockMvc;
     @Autowired private JdbcTemplate jdbcTemplate;
-    @Autowired private UserRepository userRepository;
-    @Autowired private OrganizationKeys organizationKeys;
+    @Autowired private ExternalManagerProjectionService projection;
 
     @DynamicPropertySource
     static void dynamoDbStores(DynamicPropertyRegistry registry) {
@@ -95,11 +94,10 @@ class RelationDynamoStoreApiIntegrationTest {
 
     @Test
     void 관계_API가_같은_계약과_접근_판정을_지킨다() throws Exception {
-        UUID org = UUID.randomUUID();
-        organizationKeys.createFirst(org);
-        User manager = saveManager(org);
-        User colleague = saveManager(org);
-        User outsider = saveManager(UUID.randomUUID());
+        Projection manager = signUp();
+        UUID org = manager.organizationId();
+        Projection colleague = addColleague(manager);
+        Projection outsider = signUp();
         String customer = createCustomer(manager, "k");
 
         String id = JsonPath.read(mockMvc.perform(create(manager, customer)).andExpect(status().isCreated())
@@ -109,9 +107,9 @@ class RelationDynamoStoreApiIntegrationTest {
         mockMvc.perform(create(manager, UUID.randomUUID().toString())).andExpect(status().isNotFound());
 
         String path = "/relations/" + id;
-        String pair = "/relations/manager/" + manager.getPublicId() + "/customer/";
+        String pair = "/relations/manager/" + manager.publicId() + "/customer/";
         mockMvc.perform(as(get(path), manager)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.managerPublicId").value(manager.getPublicId().toString()))
+                .andExpect(jsonPath("$.data.managerPublicId").value(manager.publicId().toString()))
                 .andExpect(jsonPath("$.data.customerPublicId").value(customer))
                 .andExpect(jsonPath("$.data.customerName").value("고객 A"));
         mockMvc.perform(as(get(pair + customer), manager)).andExpect(status().isOk())
@@ -137,15 +135,30 @@ class RelationDynamoStoreApiIntegrationTest {
         mockMvc.perform(as(get(path), manager)).andExpect(status().isNotFound());
         mockMvc.perform(create(manager, customer)).andExpect(status().isCreated());
 
-        assertThat(jdbcTemplate.queryForObject(
-                "select count(*) from relations where organization_id = ?", Integer.class, org)).isZero();
+        // 가입부터 관계까지 PostgreSQL에는 아무것도 남지 않는다.
+        for (String table : List.of("users", "relations")) {
+            assertThat(jdbcTemplate.queryForObject(
+                    "select count(*) from " + table + " where organization_id = ?", Integer.class, org)).isZero();
+        }
+    }
+
+    @Test
+    void 조직이나_공개_ID가_맞지_않는_담당자는_관계를_만들거나_볼_수_없다() throws Exception {
+        Projection manager = signUp();
+        String customer = createCustomer(manager, "k");
+        for (Projection wrong : List.of(
+                new Projection(manager.externalAccountId(), manager.publicId(), UUID.randomUUID()),
+                new Projection(manager.externalAccountId(), UUID.randomUUID(), manager.organizationId()),
+                new Projection(UUID.randomUUID(), manager.publicId(), manager.organizationId()))) {
+            mockMvc.perform(create(wrong, customer)).andExpect(status().isNotFound());
+            mockMvc.perform(as(get("/relations/manager"), wrong)).andExpect(status().isNotFound());
+        }
     }
 
     @Test
     void 담당이_아닌_고객의_값이_손상돼도_내_관계_목록은_보인다() throws Exception {
-        UUID org = UUID.randomUUID();
-        organizationKeys.createFirst(org);
-        User manager = saveManager(org);
+        Projection manager = signUp();
+        UUID org = manager.organizationId();
         for (String key : List.of("a", "b")) {
             mockMvc.perform(create(manager, createCustomer(manager, key))).andExpect(status().isCreated());
         }
@@ -165,14 +178,14 @@ class RelationDynamoStoreApiIntegrationTest {
         mockMvc.perform(as(get("/users/customers"), manager)).andExpect(status().isInternalServerError());
     }
 
-    private String createCustomer(User manager, String key) throws Exception {
+    private String createCustomer(Projection manager, String key) throws Exception {
         return JsonPath.read(mockMvc.perform(as(post("/users/customers"), manager)
                         .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"displayName\": \"고객 A\"}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.data.publicId");
     }
 
-    private static MockHttpServletRequestBuilder create(User manager, String customerId) {
+    private static MockHttpServletRequestBuilder create(Projection manager, String customerId) {
         return as(post("/relations"), manager).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"customerPublicId\": \"" + customerId + "\"}");
     }
@@ -181,19 +194,42 @@ class RelationDynamoStoreApiIntegrationTest {
         return patch(path + "/status").contentType(MediaType.APPLICATION_JSON).content("{\"status\": \"TERMINATED\"}");
     }
 
-    private User saveManager(UUID org) {
-        UUID accountId = UUID.randomUUID();
-        return userRepository.saveAndFlush(User.externalManager(
-                accountId, accountId.toString(), accountId + "@example.test", "담당자", org));
+    /** 실제 가입 경로로 조직, 조직 키, 담당자를 만든다. */
+    private Projection signUp() {
+        UUID account = UUID.randomUUID();
+        return projection.project(account, account.toString(), account + "@example.test", "담당자");
     }
 
-    private static MockHttpServletRequestBuilder as(MockHttpServletRequestBuilder request, User manager) {
+    /** 같은 조직에 담당자를 더하는 제품 기능은 아직 없다. 가입한 담당자의 항목을 새 식별자로 옮겨 적는다. */
+    private static Projection addColleague(Projection manager) {
+        Projection colleague = new Projection(UUID.randomUUID(), UUID.randomUUID(), manager.organizationId());
+        try (DynamoDbClient client = client(endpoint())) {
+            for (List<String> keys : List.of(
+                    List.of("ORG#" + manager.organizationId(), "MANAGER#" + manager.publicId(),
+                            "ORG#" + manager.organizationId(), "MANAGER#" + colleague.publicId()),
+                    List.of("PRINCIPAL#" + manager.externalAccountId(), "ENROLLMENT",
+                            "PRINCIPAL#" + colleague.externalAccountId(), "ENROLLMENT"))) {
+                Map<String, AttributeValue> item = new HashMap<>(client.getItem(get -> get.tableName("organization")
+                        .key(Map.of("pk", AttributeValue.fromS(keys.get(0)), "sk", AttributeValue.fromS(keys.get(1)))))
+                        .item());
+                item.put("pk", AttributeValue.fromS(keys.get(2)));
+                item.put("sk", AttributeValue.fromS(keys.get(3)));
+                item.put("publicId", AttributeValue.fromS(colleague.publicId().toString()));
+                item.computeIfPresent("externalAccountId",
+                        (name, value) -> AttributeValue.fromS(colleague.externalAccountId().toString()));
+                client.putItem(put -> put.tableName("organization").item(item));
+            }
+        }
+        return colleague;
+    }
+
+    private static MockHttpServletRequestBuilder as(MockHttpServletRequestBuilder request, Projection manager) {
         return request
                 .header("X-Gateway-Secret", "test-gateway-internal-secret")
-                .header("X-User-Id", manager.getExternalAccountId().toString())
-                .header("X-Organization-Id", manager.getOrganizationId().toString())
+                .header("X-User-Id", manager.externalAccountId().toString())
+                .header("X-Organization-Id", manager.organizationId().toString())
                 .header("X-Role", "MANAGER")
-                .header("X-Public-Id", manager.getPublicId().toString());
+                .header("X-Public-Id", manager.publicId().toString());
     }
 
     /** 이 시험은 색인을 쓰는 일정 목록을 부르지 않으므로 모든 표에 pk와 sk만 둔다. */
