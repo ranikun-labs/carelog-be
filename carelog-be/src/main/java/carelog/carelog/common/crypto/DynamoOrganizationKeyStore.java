@@ -58,8 +58,8 @@ final class DynamoOrganizationKeyStore implements OrganizationKeyStore {
 
     @Override
     public WrappedDataKey getActive(UUID organizationId) {
-        return findActive(organizationId).orElseThrow(() -> new OrganizationKeyException(
-                hasAnyKey(organizationId) ? Reason.ACTIVE_MISSING : Reason.NEVER_CREATED));
+        return findExisting(organizationId)
+                .orElseThrow(() -> new OrganizationKeyException(Reason.NO_KEY_ITEMS));
     }
 
     @Override
@@ -74,14 +74,9 @@ final class DynamoOrganizationKeyStore implements OrganizationKeyStore {
     @Override
     public WrappedDataKey getOrCreateFirst(UUID organizationId, Supplier<WrappedDataKey> newKey) {
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-            Optional<WrappedDataKey> existing = findActive(organizationId);
+            Optional<WrappedDataKey> existing = findExisting(organizationId);
             if (existing.isPresent()) {
                 return existing.get();
-            }
-            if (hasAnyKey(organizationId)) {
-                // 두 항목은 함께 생긴다. 키 항목을 본 뒤에 다시 읽어도 ACTIVE가 없으면 방금 만들어지는 중이 아니라 잃은 것이다.
-                return findActive(organizationId)
-                        .orElseThrow(() -> new OrganizationKeyException(Reason.ACTIVE_MISSING));
             }
             WrappedDataKey created = newKey.get();
             if (!created.organizationId().equals(organizationId)) {
@@ -93,6 +88,17 @@ final class DynamoOrganizationKeyStore implements OrganizationKeyStore {
             backOff(attempt);
         }
         throw new OrganizationKeyException(Reason.STORE_UNAVAILABLE);
+    }
+
+    /** 항목이 하나도 없을 때만 빈 값이다. 키 항목만 남아 있으면 잃은 것으로 보고 실패한다. */
+    private Optional<WrappedDataKey> findExisting(UUID organizationId) {
+        Optional<WrappedDataKey> active = findActive(organizationId);
+        if (active.isPresent() || !hasAnyKey(organizationId)) {
+            return active;
+        }
+        // 두 항목은 함께 생긴다. 키 항목을 본 뒤에 다시 읽어도 ACTIVE가 없으면 방금 만들어지는 중이 아니라 잃은 것이다.
+        return Optional.of(findActive(organizationId)
+                .orElseThrow(() -> new OrganizationKeyException(Reason.ACTIVE_MISSING)));
     }
 
     private Optional<WrappedDataKey> findActive(UUID organizationId) {

@@ -13,6 +13,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -105,6 +106,44 @@ class OrganizationKeysTest {
 
         assertThatThrownBy(() -> keys.createFirst(ORGANIZATION)).isInstanceOf(FieldEncryptionException.class);
         assertThat(output).contains("reason=UNWRAP_FAILED").doesNotContain(second.wrapped());
+    }
+
+    @Test
+    void 두_조직의_활성_키가_섞이지_않는다() {
+        UUID other = UUID.randomUUID();
+        WrappedDataKey otherKey = wrapper.create(other);
+        when(store.getActive(ORGANIZATION)).thenReturn(first);
+        when(store.getActive(other)).thenReturn(otherKey);
+
+        for (int i = 0; i < 2; i++) {
+            assertThat(keys.active(ORGANIZATION).keyId()).isEqualTo(first.keyId());
+            assertThat(keys.active(ORGANIZATION).organizationId()).isEqualTo(ORGANIZATION);
+            assertThat(keys.active(other).keyId()).isEqualTo(otherKey.keyId());
+            assertThat(keys.active(other).organizationId()).isEqualTo(other);
+        }
+        verify(store, times(1)).getActive(ORGANIZATION);
+        verify(store, times(1)).getActive(other);
+    }
+
+    @Test
+    void 수명이_지난_키는_다른_키를_찾을_때_함께_지워진다() {
+        when(store.getActive(ORGANIZATION)).thenReturn(first);
+        when(store.get(ORGANIZATION, second.keyId())).thenReturn(second);
+        keys.active(ORGANIZATION);
+        assertThat(keys.cachedCount()).isEqualTo(1);
+
+        now.addAndGet(TTL.toNanos());
+        keys.byId(ORGANIZATION, second.keyId());
+
+        assertThat(keys.cachedCount()).isEqualTo(1);
+    }
+
+    @Test
+    void 캐시_수명은_상한을_넘을_수_없다() {
+        assertThatCode(() -> new OrganizationKeys(store, wrapper, OrganizationKeys.MAX_TTL, 1))
+                .doesNotThrowAnyException();
+        assertThatThrownBy(() -> new OrganizationKeys(store, wrapper, OrganizationKeys.MAX_TTL.plusNanos(1), 1))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

@@ -2,8 +2,10 @@ package carelog.carelog.common.crypto;
 
 import carelog.carelog.common.crypto.OrganizationKeyException.Reason;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.CancellationReason;
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.GetItemResponse;
@@ -15,6 +17,7 @@ import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledExcepti
 
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -35,6 +38,36 @@ class DynamoOrganizationKeyStoreFailureTest {
     private final DynamoDbClient client = mock(DynamoDbClient.class);
     private final DynamoOrganizationKeyStore store =
             new DynamoOrganizationKeyStore(client, "keys", Clock.systemUTC());
+
+    @Test
+    void 모든_읽기는_강한_일관성으로_요청한다() {
+        noKeys();
+        assertThatThrownBy(() -> store.getActive(ORGANIZATION)).isInstanceOf(OrganizationKeyException.class);
+        assertThatThrownBy(() -> store.get(ORGANIZATION, KeyId.random(new SecureRandom())))
+                .isInstanceOf(OrganizationKeyException.class);
+
+        ArgumentCaptor<GetItemRequest> gets = ArgumentCaptor.forClass(GetItemRequest.class);
+        ArgumentCaptor<QueryRequest> queries = ArgumentCaptor.forClass(QueryRequest.class);
+        verify(client, times(2)).getItem(gets.capture());
+        verify(client, times(1)).query(queries.capture());
+        assertThat(gets.getAllValues()).allMatch(GetItemRequest::consistentRead);
+        assertThat(queries.getAllValues()).allMatch(QueryRequest::consistentRead);
+    }
+
+    /** 첫 읽기와 확인 사이에 다른 요청이 두 항목을 만든 순서를 고정한다. */
+    @Test
+    void 읽는_사이에_키가_만들어지면_잃은_것으로_보지_않는다() {
+        WrappedDataKey created = key(ORGANIZATION);
+        AttributeValue keyId = AttributeValue.fromS(created.keyId().value());
+        when(client.getItem(any(GetItemRequest.class))).thenReturn(
+                GetItemResponse.builder().build(),
+                GetItemResponse.builder().item(Map.of("activeKeyId", keyId)).build(),
+                GetItemResponse.builder().item(Map.of("wrappedKey", AttributeValue.fromS("wrapped"))).build());
+        when(client.query(any(QueryRequest.class)))
+                .thenReturn(QueryResponse.builder().items(Map.of("activeKeyId", keyId)).build());
+
+        assertThat(store.getActive(ORGANIZATION)).isEqualTo(created);
+    }
 
     @Test
     void 읽기가_실패하면_없다고_하지_않고_키도_만들지_않는다() {
