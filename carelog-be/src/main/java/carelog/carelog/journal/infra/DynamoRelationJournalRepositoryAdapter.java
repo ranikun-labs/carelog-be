@@ -46,7 +46,7 @@ import java.util.function.UnaryOperator;
  *       옛 일지의 암호문은 바꾸지 않는다.</li>
  *   <li>조직: {@link TenantContext}의 조직만 본다. 조직이 없으면 전체를 보지 않고 실패하고, 관계의 조직과 다르면 없는 것으로 본다.</li>
  *   <li>응답 유실: SDK 재시도는 같은 요청 토큰을 보낸다. 끝까지 실패하면 결과를 알 수 없으므로 SDK 오류를 그대로 던진다.</li>
- *   <li>크기: 항목이 400KB를 넘으면 자르지 않고 {@code JOURNAL_TOO_LARGE}로 거부한다. 제품의 글자 수 제한이 아니다.</li>
+ *   <li>크기: 수정돼 대체된 뒤에도 항목이 400KB를 넘지 않을 때만 저장한다. 넘으면 자르지 않고 {@code JOURNAL_TOO_LARGE}로 거부한다. 제품의 글자 수 제한이 아니다.</li>
  *   <li>숫자 ID: 이 저장소에는 없다. 이전 개정본은 공개 ID로만 이어진다.</li>
  * </ul>
  *
@@ -218,7 +218,7 @@ class DynamoRelationJournalRepositoryAdapter implements RelationJournalRepositor
         String auditor = auditorAware.getCurrentAuditor().orElse(SYSTEM);
         journal.recordAudit(now, now, auditor, auditor);
         Map<String, AttributeValue> item = itemCipher.seal(mapper.toItem(journal));
-        if (JournalDynamoMapper.sizeOf(item) > MAX_ITEM_BYTES) {
+        if (JournalDynamoMapper.largestSizeOf(item) > MAX_ITEM_BYTES) {
             throw new CustomException(ExceptionStatus.JOURNAL_TOO_LARGE);
         }
         return item;
