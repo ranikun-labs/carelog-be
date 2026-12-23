@@ -5,15 +5,19 @@ import carelog.carelog.common.web.exception.ExceptionStatus;
 import carelog.carelog.journal.domain.JournalStatus;
 import carelog.carelog.journal.domain.RelationJournal;
 import carelog.carelog.journal.domain.RelationJournalRepository;
+import carelog.carelog.journal.infra.RelationJournalJpaRepository.PublicIdOnly;
 import carelog.carelog.relation.domain.Relation;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 
 /**
  * JPA 기반 RelationJournalRepository 구현.
@@ -33,19 +37,38 @@ class JpaRelationJournalRepositoryAdapter implements RelationJournalRepository {
 
     @Override
     public List<RelationJournal> findAllByRelationAndStatus(Relation relation, JournalStatus status) {
-        return jpaRepository.findAllByRelationAndStatus(relation, status);
+        return withPreviousPublicIds(jpaRepository.findAllByRelationAndStatus(relation, status));
     }
 
     @Override
     public Optional<RelationJournal> findByPublicIdAndRelationAndStatus(UUID publicId, Relation relation, JournalStatus status) {
-        return jpaRepository.findByPublicIdAndRelationAndStatus(publicId, relation, status);
+        return withPreviousPublicId(jpaRepository.findByPublicIdAndRelationAndStatus(publicId, relation, status));
     }
 
     @Override
     public Optional<RelationJournal> findPreviousRevision(RelationJournal journal) {
         return journal.getPreviousId() != null
-                ? jpaRepository.findById(journal.getPreviousId())
+                ? withPreviousPublicId(jpaRepository.findById(journal.getPreviousId()))
                 : Optional.empty();
+    }
+
+    private Optional<RelationJournal> withPreviousPublicId(Optional<RelationJournal> journal) {
+        journal.ifPresent(found -> withPreviousPublicIds(List.of(found)));
+        return journal;
+    }
+
+    /** 이전 개정본은 숫자 ID로만 저장돼 있어, 공개 ID를 한 번에 묶어 읽어 채운다. */
+    private List<RelationJournal> withPreviousPublicIds(List<RelationJournal> journals) {
+        List<RelationJournal> revisions = journals.stream()
+                .filter(journal -> journal.getPreviousId() != null && journal.getPreviousPublicId() == null)
+                .toList();
+        if (!revisions.isEmpty()) {
+            Set<Long> ids = revisions.stream().map(RelationJournal::getPreviousId).collect(Collectors.toSet());
+            Map<Long, UUID> publicIds = jpaRepository.findPublicIdsByIdIn(ids).stream()
+                    .collect(Collectors.toMap(PublicIdOnly::getId, PublicIdOnly::getPublicId));
+            revisions.forEach(journal -> journal.identifyPrevious(publicIds.get(journal.getPreviousId())));
+        }
+        return journals;
     }
 
     // 서비스 트랜잭션이 있으면 참여하고, 없으면 이 메서드만으로 원자성을 지킨다.

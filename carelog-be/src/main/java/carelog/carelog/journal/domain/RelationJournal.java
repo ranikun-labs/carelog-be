@@ -10,6 +10,7 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.Type;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.Map;
 import java.util.UUID;
 
@@ -56,12 +57,14 @@ public class RelationJournal extends TenantBaseEntity {
     @Column(name = "previous_id")
     private Long previousId;
 
+    /** 이전 버전의 공개 ID. 열이 없어 저장소 어댑터가 읽을 때 채운다. 이전 버전이 없으면 null이다. */
+    @Transient
+    private UUID previousPublicId;
 
-    public RelationJournal(
+    private RelationJournal(
             Relation relation, JournalTemplate template,
             String title, LocalDate visitDate,
-            Map<String, Object> caseData,  Map<String, Object> privateData,
-            Long previousId
+            Map<String, Object> caseData,  Map<String, Object> privateData
     ) {
         this.publicId = UUID.randomUUID();
         this.relation = relation;
@@ -71,7 +74,6 @@ public class RelationJournal extends TenantBaseEntity {
         this.caseData = caseData;
         this.privateData = privateData;
         this.status = JournalStatus.ACTIVE;
-        this.previousId = previousId;
     }
 
     // 최초 진료 일지 생성
@@ -81,18 +83,51 @@ public class RelationJournal extends TenantBaseEntity {
             Map<String, Object> caseData, Map<String, Object> privateData
     ) {
         return new RelationJournal(relation, template, title, visitDate,
-                caseData, privateData, null);
+                caseData, privateData);
     }
 
-    // 기존 일지의 수정본 생성 (이전 버전 id 연결)
+    // 기존 일지의 수정본 생성 (이전 버전 연결). 숫자 ID가 없는 저장소에서는 공개 ID만 이어진다
     public static RelationJournal createAsRevision(
             Relation relation, JournalTemplate template,
             String title, LocalDate visitDate,
             Map<String, Object> caseData, Map<String, Object> privateData,
-            Long previousId
+            RelationJournal previous
     ) {
-        return new RelationJournal(relation, template, title, visitDate,
-                caseData, privateData, previousId);
+        RelationJournal revision = new RelationJournal(relation, template, title, visitDate,
+                caseData, privateData);
+        revision.previousId = previous.id;
+        revision.previousPublicId = previous.publicId;
+        return revision;
+    }
+
+    /**
+     * 저장소에 있던 값으로 일지를 다시 만든다. JPA가 아닌 저장소 어댑터만 쓴다.
+     * template은 공개 ID만 가진 참조일 수 있다({@link JournalTemplate#reference}).
+     */
+    public static RelationJournal restore(
+            UUID publicId, UUID organizationId, Relation relation, JournalTemplate template,
+            String title, LocalDate visitDate, Map<String, Object> caseData, Map<String, Object> privateData,
+            JournalStatus status, UUID previousPublicId,
+            OffsetDateTime createdAt, OffsetDateTime updatedAt, String createdBy, String updatedBy
+    ) {
+        RelationJournal journal = new RelationJournal(relation, template, title, visitDate, caseData, privateData);
+        journal.publicId = publicId;
+        journal.status = status;
+        journal.previousPublicId = previousPublicId;
+        journal.assignOrganization(organizationId);
+        journal.recordAudit(createdAt, updatedAt, createdBy, updatedBy);
+        return journal;
+    }
+
+    /** JPA 감사 리스너가 없는 저장소 어댑터가 감사 값을 기록할 때 쓴다. */
+    @Override
+    public void recordAudit(OffsetDateTime createdAt, OffsetDateTime updatedAt, String createdBy, String updatedBy) {
+        super.recordAudit(createdAt, updatedAt, createdBy, updatedBy);
+    }
+
+    /** 숫자 ID로만 이전 버전을 저장하는 저장소 어댑터가 공개 ID를 채울 때 쓴다. */
+    public void identifyPrevious(UUID previousPublicId) {
+        this.previousPublicId = previousPublicId;
     }
 
     // 이전 버전을 대체됨 상태로 변경

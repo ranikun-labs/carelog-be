@@ -76,6 +76,13 @@ public class JournalTemplate extends TenantBaseEntity {
         return template;
     }
 
+    /** 공개 ID와 조직만 아는 템플릿. 일지가 어떤 템플릿을 썼는지 나타낼 때만 쓰고 저장하지 않는다. */
+    public static JournalTemplate reference(UUID publicId, UUID organizationId) {
+        JournalTemplate template = new JournalTemplate(publicId, null, null, null);
+        template.assignOrganization(organizationId);
+        return template;
+    }
+
     /** 저장소 어댑터가 저장 성공 후 감사 값을 반영할 때 쓴다. */
     public void recordAudit(OffsetDateTime createdAt, OffsetDateTime updatedAt, String createdBy, String updatedBy) {
         super.recordAudit(createdAt, updatedAt, createdBy, updatedBy);

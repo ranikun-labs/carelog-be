@@ -13,6 +13,7 @@ import java.util.function.UnaryOperator;
  * 일지는 지우지 않으므로 삭제 메서드가 없다.
  * publicId·관계로 찾는 조회와 교체는 현재 조직의 일지만 대상으로 한다.
  * 이전 개정본은 그렇게 조회한 일지에서만 이어서 찾는다.
+ * 돌려주는 일지에는 이전 개정본의 공개 ID({@link RelationJournal#getPreviousPublicId})가 채워져 있다.
  */
 public interface RelationJournalRepository {
 
