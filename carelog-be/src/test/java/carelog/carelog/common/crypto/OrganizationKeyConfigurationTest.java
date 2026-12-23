@@ -68,10 +68,13 @@ class OrganizationKeyConfigurationTest {
                 .hasStackTraceContaining("local 또는 test 프로필에서만"));
     }
 
-    @Test
-    void 엔드포인트가_없으면_시작에_실패한다() {
-        enabled.withPropertyValues("spring.profiles.active=test", "carelog.organization-key.dynamodb.endpoint=")
-                .run(context -> assertThat(context).getFailure().hasStackTraceContaining("엔드포인트가 필요하다"));
+    @ParameterizedTest
+    @ValueSource(strings = {"endpoint", "table-name"})
+    void 접속_주소나_테이블_이름이_비면_시작에_실패한다(String setting) {
+        enabled.withPropertyValues(
+                        "spring.profiles.active=test", "carelog.organization-key.dynamodb." + setting + "=")
+                .run(context -> assertThat(context).getFailure()
+                        .hasStackTraceContaining("조직 키 DynamoDB 저장소의 " + setting + " 설정이 비어 있다"));
     }
 
     @Test
