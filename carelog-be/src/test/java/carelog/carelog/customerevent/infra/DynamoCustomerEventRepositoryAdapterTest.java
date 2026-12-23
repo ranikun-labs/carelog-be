@@ -1,5 +1,8 @@
 package carelog.carelog.customerevent.infra;
 
+import carelog.carelog.common.crypto.InMemoryOrganizationKeys;
+import carelog.carelog.common.crypto.KeyedFingerprint;
+import carelog.carelog.common.crypto.OrganizationKeys;
 import carelog.carelog.common.config.audit.AuditorAwareImpl;
 import carelog.carelog.common.idempotency.IdempotencyKeyReusedException;
 import carelog.carelog.common.idempotency.IdempotencyOperation;
@@ -48,9 +51,10 @@ class DynamoCustomerEventRepositoryAdapterTest {
     private final UUID org = UUID.randomUUID();
     private final IdempotencyScope scope = IdempotencyScope.of(
             org, UUID.randomUUID(), IdempotencyOperation.CUSTOMER_EVENT_CREATE, "key");
+    private final OrganizationKeys keys = keysOf(org);
     private final DynamoDbClient dynamoDb = mock(DynamoDbClient.class);
     private final DynamoCustomerEventRepositoryAdapter adapter = new DynamoCustomerEventRepositoryAdapter(
-            dynamoDb, "table", Clock.systemUTC(), new AuditorAwareImpl(), mock(CustomerRepository.class));
+            dynamoDb, "table", Clock.systemUTC(), new AuditorAwareImpl(), mock(CustomerRepository.class), keys);
     private final AtomicInteger built = new AtomicInteger();
 
     @BeforeEach
@@ -66,8 +70,8 @@ class DynamoCustomerEventRepositoryAdapterTest {
                 .thenThrow(canceled("ConditionalCheckFailed", "None"));
         when(dynamoDb.getItem(any(GetItemRequest.class))).thenReturn(
                 GetItemResponse.builder().build(),
-                found(CustomerEventDynamoMapper.idempotencyItem(scope, REQUEST, winner.getPublicId(), TIME)),
-                found(CustomerEventDynamoMapper.toItem(winner, 1)));
+                found(CustomerEventDynamoMapper.idempotencyItem(scope, fingerprint(REQUEST), winner.getPublicId(), TIME)),
+                found(sealed(winner)));
 
         assertThat(create()).get().extracting(CustomerEvent::getPublicId).isEqualTo(winner.getPublicId());
         verify(dynamoDb, times(1)).transactWriteItems(any(TransactWriteItemsRequest.class));
@@ -79,7 +83,7 @@ class DynamoCustomerEventRepositoryAdapterTest {
                 .thenThrow(canceled("ConditionalCheckFailed", "None"));
         when(dynamoDb.getItem(any(GetItemRequest.class))).thenReturn(
                 GetItemResponse.builder().build(),
-                found(CustomerEventDynamoMapper.idempotencyItem(scope, "v1:sha256:other", UUID.randomUUID(), TIME)));
+                found(CustomerEventDynamoMapper.idempotencyItem(scope, fingerprint("v1:sha256:other"), UUID.randomUUID(), TIME)));
 
         assertThatThrownBy(this::create).isInstanceOf(IdempotencyKeyReusedException.class);
     }
@@ -87,7 +91,7 @@ class DynamoCustomerEventRepositoryAdapterTest {
     @Test
     void 이미_만든_이벤트가_사라졌으면_다시_만들지_않고_빈_결과다() {
         when(dynamoDb.getItem(any(GetItemRequest.class))).thenReturn(
-                found(CustomerEventDynamoMapper.idempotencyItem(scope, REQUEST, UUID.randomUUID(), TIME)),
+                found(CustomerEventDynamoMapper.idempotencyItem(scope, fingerprint(REQUEST), UUID.randomUUID(), TIME)),
                 GetItemResponse.builder().build());
 
         assertThat(create()).isEmpty();
@@ -152,7 +156,7 @@ class DynamoCustomerEventRepositoryAdapterTest {
         CustomerEvent stored = event();
         stored.recordAudit(TIME, TIME, "SYSTEM", "SYSTEM");
         when(dynamoDb.getItem(any(GetItemRequest.class)))
-                .thenReturn(found(CustomerEventDynamoMapper.toItem(stored, 1)));
+                .thenReturn(found(sealed(stored)));
         when(dynamoDb.transactWriteItems(any(TransactWriteItemsRequest.class)))
                 .thenThrow(canceled("ConditionalCheckFailed"));
 
@@ -166,7 +170,7 @@ class DynamoCustomerEventRepositoryAdapterTest {
         CustomerEvent stored = event();
         stored.recordAudit(TIME, TIME, "SYSTEM", "SYSTEM");
         when(dynamoDb.getItem(any(GetItemRequest.class)))
-                .thenReturn(found(CustomerEventDynamoMapper.toItem(stored, 1)));
+                .thenReturn(found(sealed(stored)));
         for (String code : new String[]{"ThrottlingError", "ValidationError", "ItemCollectionSizeLimitExceeded"}) {
             TransactionCanceledException canceled = canceled(code);
             when(dynamoDb.transactWriteItems(any(TransactWriteItemsRequest.class))).thenThrow(canceled);
@@ -182,11 +186,25 @@ class DynamoCustomerEventRepositoryAdapterTest {
         CustomerEvent stored = event();
         stored.recordAudit(TIME, TIME, "SYSTEM", "SYSTEM");
         when(dynamoDb.getItem(any(GetItemRequest.class)))
-                .thenReturn(found(CustomerEventDynamoMapper.toItem(stored, 1)));
+                .thenReturn(found(sealed(stored)));
 
         assertThat(adapter.update(org, stored.getPublicId(), event -> event.updateNote("메모")))
                 .get().extracting(CustomerEvent::getUpdatedAt).isEqualTo(TIME);
         verify(dynamoDb, never()).transactWriteItems(any(TransactWriteItemsRequest.class));
+    }
+
+    private static OrganizationKeys keysOf(UUID organizationId) {
+        InMemoryOrganizationKeys keys = new InMemoryOrganizationKeys();
+        keys.rotate(organizationId);
+        return keys.open();
+    }
+
+    private Map<String, AttributeValue> sealed(CustomerEvent event) {
+        return new CustomerEventItemCipher(keys).seal(CustomerEventDynamoMapper.toItem(event, 1));
+    }
+
+    private String fingerprint(String request) {
+        return KeyedFingerprint.calculate(keys.active(org), request);
     }
 
     private Optional<CustomerEvent> create() {

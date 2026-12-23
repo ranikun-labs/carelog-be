@@ -1,5 +1,6 @@
 package carelog.carelog.customerevent.infra;
 
+import carelog.carelog.common.crypto.InMemoryOrganizationKeys;
 import carelog.carelog.common.config.audit.AuditorAwareImpl;
 import carelog.carelog.common.idempotency.IdempotencyFingerprint;
 import carelog.carelog.common.idempotency.IdempotencyKeyReusedException;
@@ -11,6 +12,7 @@ import carelog.carelog.customerevent.domain.CustomerEventStatus;
 import carelog.carelog.user.domain.User;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.ConcurrencyFailureException;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
@@ -47,9 +49,16 @@ class DynamoCustomerEventUncertainWriteIntegrationTest {
     private static DynamoDbClient client;
     private static DynamoCustomerEventRepositoryAdapter adapter;
 
+    private static final InMemoryOrganizationKeys KEYS = new InMemoryOrganizationKeys();
+
     private final UUID org = UUID.randomUUID();
     private final IdempotencyScope scope = IdempotencyScope.of(
             org, UUID.randomUUID(), IdempotencyOperation.CUSTOMER_EVENT_CREATE, "key");
+
+    @BeforeEach
+    void 조직에_키가_있다() {
+        KEYS.rotate(org);
+    }
 
     @BeforeAll
     static void start() {
@@ -62,7 +71,8 @@ class DynamoCustomerEventUncertainWriteIntegrationTest {
                 .httpClient(http)
                 .build();
         adapter = new DynamoCustomerEventRepositoryAdapter(
-                client, table.name, Clock.systemUTC(), new AuditorAwareImpl(), mock(CustomerRepository.class));
+                client, table.name, Clock.systemUTC(), new AuditorAwareImpl(), mock(CustomerRepository.class),
+                KEYS.open());
     }
 
     @AfterAll

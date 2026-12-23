@@ -14,7 +14,7 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
  *
  * <p>일정과 생성 멱등 기록은 이 설정 하나로 함께 옮겨진다. 둘 중 하나만 켜는 설정은 두지 않는다.
  *
- * <p>일정 메모에는 민감정보가 들어갈 수 있다. 암호화 방식(RPL-424)이 정해지기 전에는 이 저장소에 실데이터를 넣지 않는다.
+ * <p>제목과 메모를 암호화하므로 조직 키 보관({@code carelog.organization-key.store=dynamodb})도 켜야 시작한다.
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "carelog.customer-event", name = "store", havingValue = "dynamodb")
