@@ -84,6 +84,18 @@ public class User extends TenantBaseEntity {
         return user;
     }
 
+    /**
+     * 다른 저장소에 있는 데이터가 고객을 가리킬 때 쓰는 참조. 공개 ID·조직·역할만 채운다.
+     * 이름 등 나머지 값은 비어 있으므로 고객 정보를 보여 주거나 저장하는 데 쓰지 않는다.
+     */
+    public static User customerReference(UUID publicId, UUID organizationId) {
+        User user = new User();
+        user.publicId = publicId;
+        user.role = UserRole.CUSTOMER;
+        user.assignOrganization(organizationId);
+        return user;
+    }
+
     @Builder
     public User(
             String userId, String email, String password, String name,

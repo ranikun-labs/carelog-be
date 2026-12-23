@@ -91,6 +91,27 @@ public class CustomerEvent extends TenantBaseEntity {
                 customer, CustomerEventStatus.OCCURRED, null, occurredAt, descriptor, note);
     }
 
+    /**
+     * 저장소에 있던 값으로 이벤트를 다시 만든다. JPA가 아닌 저장소 어댑터만 쓴다.
+     * customer는 공개 ID만 가진 참조일 수 있다({@link User#customerReference}).
+     */
+    public static CustomerEvent restore(
+            UUID publicId, UUID organizationId, User customer, CustomerEventStatus status,
+            OffsetDateTime scheduledAt, OffsetDateTime occurredAt, String descriptor, String note,
+            OffsetDateTime createdAt, OffsetDateTime updatedAt, String createdBy, String updatedBy) {
+        CustomerEvent event = new CustomerEvent(customer, status, scheduledAt, occurredAt, descriptor, note);
+        event.publicId = publicId;
+        event.assignOrganization(organizationId);
+        event.recordAudit(createdAt, updatedAt, createdBy, updatedBy);
+        return event;
+    }
+
+    /** JPA 감사 리스너가 없는 저장소 어댑터가 감사 값을 기록할 때 쓴다. */
+    @Override
+    public void recordAudit(OffsetDateTime createdAt, OffsetDateTime updatedAt, String createdBy, String updatedBy) {
+        super.recordAudit(createdAt, updatedAt, createdBy, updatedBy);
+    }
+
     public void occur(OffsetDateTime occurredAt) {
         requirePlanned();
         if (occurredAt == null) {

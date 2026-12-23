@@ -27,6 +27,13 @@ class CustomerEventBoundaryArchitectureTest {
                     .because("서비스는 domain 포트로만 저장소에 접근한다");
 
     @ArchTest
+    static final ArchRule domain과_app은_AWS_SDK에_의존하지_않는다 =
+            noClasses()
+                    .that().resideInAnyPackage("carelog.carelog.customerevent.domain..", "carelog.carelog.customerevent.app..")
+                    .should().dependOnClassesThat().resideInAPackage("software.amazon.awssdk..")
+                    .because("DynamoDB는 infra 어댑터 안에만 둔다");
+
+    @ArchTest
     static final ArchRule infra는_밖에서_참조하지_않는다 =
             noClasses()
                     .that().resideOutsideOfPackage("carelog.carelog.customerevent.infra..")

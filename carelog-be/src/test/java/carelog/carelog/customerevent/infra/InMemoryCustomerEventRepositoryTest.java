@@ -1,5 +1,7 @@
 package carelog.carelog.customerevent.infra;
 
+import carelog.carelog.common.idempotency.IdempotencyKeyReusedException;
+import carelog.carelog.common.idempotency.IdempotencyScope;
 import carelog.carelog.customerevent.domain.CustomerEvent;
 import carelog.carelog.customerevent.domain.CustomerEventRepository;
 import carelog.carelog.user.domain.User;
@@ -11,6 +13,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -55,11 +58,28 @@ class InMemoryCustomerEventRepositoryTest extends CustomerEventRepositoryContrac
         /** 등록 순서를 유지한다. 값은 항상 복사본이라 밖에서 바꿔도 저장된 내용은 그대로다. */
         private final Map<UUID, CustomerEvent> events = new LinkedHashMap<>();
         private final Set<UUID> deletedCustomers = new HashSet<>();
+        private final Map<IdempotencyScope, Created> created = new HashMap<>();
+
+        private record Created(String requestFingerprint, UUID eventId) {
+        }
 
         @Override
-        public synchronized CustomerEvent save(CustomerEvent event) {
+        public synchronized Optional<CustomerEvent> create(
+                IdempotencyScope scope, String requestFingerprint, Supplier<CustomerEvent> newEvent) {
+            Created existing = created.get(scope);
+            if (existing != null) {
+                if (!existing.requestFingerprint().equals(requestFingerprint)) {
+                    throw new IdempotencyKeyReusedException();
+                }
+                return findByOrganizationIdAndPublicId(scope.organizationId(), existing.eventId());
+            }
+            CustomerEvent event = newEvent.get();
+            if (event.getDescriptor() != null && event.getDescriptor().length() > 200) {
+                throw new IllegalArgumentException("제목 한도 초과");
+            }
             events.put(event.getPublicId(), copy(event));
-            return event;
+            created.put(scope, new Created(requestFingerprint, event.getPublicId()));
+            return Optional.of(event);
         }
 
         @Override
