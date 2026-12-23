@@ -221,6 +221,25 @@ class ExternalManagerProjectionDynamoStoreWiringIntegrationTest {
         enroll(fresh).andExpect(status().isCreated());
     }
 
+    /** 열 이름을 잠시 바꿔 실제 조회 실패를 만든다. */
+    @Test
+    void 옛_저장소를_읽지_못한_가입_요청은_500이고_아무것도_만들지_않으며_복구되면_성공한다(CapturedOutput output)
+            throws Exception {
+        UUID account = UUID.randomUUID();
+        var before = TABLES.all(LocalOrganizationTables.ORGANIZATIONS);
+
+        jdbc.execute("ALTER TABLE users RENAME COLUMN external_account_id TO external_account_id_broken");
+        try {
+            enroll(account).andExpect(status().isInternalServerError()).andExpect(content().string(""));
+        } finally {
+            jdbc.execute("ALTER TABLE users RENAME COLUMN external_account_id_broken TO external_account_id");
+        }
+
+        assertThat(TABLES.all(LocalOrganizationTables.ORGANIZATIONS)).containsExactlyInAnyOrderElementsOf(before);
+        assertThat(output.getAll()).doesNotContain(account + "@example.test");
+        enroll(account).andExpect(status().isCreated());
+    }
+
     private ResultActions enroll(UUID account) throws Exception {
         return mockMvc.perform(json(put("/internal/v1/identity/carelog/enrollments/" + account), """
                 {"userId": "login-%1$s", "email": "%1$s@example.test", "name": "담당자"}""".formatted(account))
