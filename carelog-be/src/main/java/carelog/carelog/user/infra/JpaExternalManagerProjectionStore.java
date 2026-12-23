@@ -23,7 +23,7 @@ import java.util.UUID;
 @Component
 @ConditionalOnProperty(prefix = "carelog.organization", name = "store", havingValue = "jpa", matchIfMissing = true)
 @RequiredArgsConstructor
-class JpaExternalManagerProjectionStore implements ExternalManagerProjectionStore {
+public class JpaExternalManagerProjectionStore implements ExternalManagerProjectionStore {
     private final UserRepository users;
     private final JdbcTemplate jdbc;
 
@@ -79,6 +79,34 @@ class JpaExternalManagerProjectionStore implements ExternalManagerProjectionStor
     @Override
     public Optional<User> findManagerByPublicId(UUID organizationId, UUID publicId) {
         return users.findByPublicId(publicId).filter(user -> isManagerOf(organizationId, user));
+    }
+
+    // 조회와 탈퇴는 UserServiceImpl의 트랜잭션과 테넌트 필터 안에서 실행된다.
+    @Override
+    public Optional<User> findOwnProfileByUserId(Requester requester, String userId) {
+        return users.findByUserId(userId).filter(user -> isSelf(requester, user));
+    }
+
+    @Override
+    public Optional<User> findOwnProfileByEmail(Requester requester, String email) {
+        return users.findByEmail(email).filter(user -> isSelf(requester, user));
+    }
+
+    @Override
+    public Withdrawal withdraw(Requester requester, UUID publicId) {
+        Optional<User> target = users.findByPublicId(publicId);
+        if (target.isPresent() && target.get().getRole() == UserRole.CUSTOMER) {
+            return Withdrawal.NOT_A_MANAGER;
+        }
+        if (target.filter(user -> isSelf(requester, user)).isEmpty()) {
+            return Withdrawal.NOT_FOUND;
+        }
+        users.delete(target.get());
+        return Withdrawal.WITHDRAWN;
+    }
+
+    private static boolean isSelf(Requester requester, User user) {
+        return requester.publicId() != null && requester.publicId().equals(user.getPublicId());
     }
 
     private static boolean isManagerOf(UUID organizationId, User user) {
