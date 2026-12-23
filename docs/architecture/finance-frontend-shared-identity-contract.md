@@ -148,8 +148,8 @@ Capacitor package dependency가 있다는 사실은 native OAuth가 구현됐다
 | `UserController` | `GET /api/v1/users/user-id/{userId}` | 경로 변수 `userId` | Carelog `UserResponse`, 200 | 본인 계정이 아니면 `USER_NOT_FOUND` 404 (같은 조직 매니저·같은 조직 고객 행·존재하지 않는 식별자 모두 동일 응답) | 보호 (본인만) | 일반 Carelog route, JWT 적용 |
 | `UserController` | `GET /api/v1/users/email/{email}` | 경로 변수 `email` | Carelog `UserResponse`, 200 | 본인 계정이 아니면 `USER_NOT_FOUND` 404 (위와 동일) | 보호 (본인만) | 일반 Carelog route, JWT 적용 |
 
-- RPL-476: 위 두 GET은 요청자 본인 계정만 조회한다. 같은 조직의 다른 매니저 계정도 404로 응답해 이메일·전화·주소가 노출되지 않는다.
-- RPL-476: 응답 DTO(`UserResponse`)는 변경하지 않았다. 권한만 축소된 변경이다.
+- RPL-476: 위 두 GET은 요청자 본인 계정만 조회한다. 같은 조직의 다른 매니저 계정도 404로 응답해 개인정보가 노출되지 않는다.
+- RPL-606: 매니저의 전화·주소는 받지도 돌려주지도 않는다. `UserResponse`와 `PATCH /api/v1/users/{publicId}` 요청에서 뺐다. 옛 클라이언트가 보내면 무시한다.
 - 기존 `POST /api/v1/users/managers` 공개 행은 RPL-480에서 제거되었다. 가입 창구는 플랫폼 Core의 `POST /api/v1/auth/carelog/registration`이다.
 
 `GET /current-user`, `/session`, `/me` 성격의 endpoint는 없다. `/users/user-id/{userId}`와

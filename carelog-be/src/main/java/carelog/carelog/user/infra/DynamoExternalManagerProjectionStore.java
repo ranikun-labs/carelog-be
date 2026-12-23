@@ -184,6 +184,12 @@ class DynamoExternalManagerProjectionStore implements ExternalManagerProjectionS
     }
 
     @Override
+    public Optional<User> findOwnProfile(Requester requester, UUID publicId) {
+        return publicId.equals(requester.publicId())
+                ? findOwn(requester).map(own -> own.toUser(null)) : Optional.empty();
+    }
+
+    @Override
     public Withdrawal withdraw(Requester requester, UUID publicId) {
         if (!publicId.equals(requester.publicId())) {
             return Withdrawal.NOT_FOUND;

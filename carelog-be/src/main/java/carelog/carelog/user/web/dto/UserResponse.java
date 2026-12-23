@@ -13,9 +13,7 @@ public record UserResponse(
         @Schema(description = "이메일") String email,
         @Schema(description = "이름") String name,
         @Schema(description = "역할") UserRole role,
-        @Schema(description = "직군 (매니저만 해당)") ManagerType managerType,
-        @Schema(description = "암호화된 전화번호") String phoneEncrypted,
-        @Schema(description = "암호화된 주소") String addressEncrypted
+        @Schema(description = "직군 (매니저만 해당)") ManagerType managerType
 ) {
     public static UserResponse from(User user) {
         return new UserResponse(
@@ -24,9 +22,7 @@ public record UserResponse(
                 user.getEmail(),
                 user.getName(),
                 user.getRole(),
-                user.getManagerType(),
-                user.getPhoneEncrypted(),
-                user.getAddressEncrypted()
+                user.getManagerType()
         );
     }
 }

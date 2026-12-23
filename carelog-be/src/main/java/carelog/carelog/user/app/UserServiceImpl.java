@@ -29,11 +29,6 @@ public class UserServiceImpl implements UserService {
     private final IdentityAccountRegistrationPort identityAccountRegistrationPort;
     private final PasswordCredentialUpdatePort passwordCredentialUpdatePort;
 
-    private User findUserEntityByPublicId(UUID publicId) {
-        return userRepository.findByPublicId(publicId)
-                .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
-    }
-
     // 매니저 계정 조회·수정·삭제는 본인만 가능하다. 남의 계정(같은 조직 포함)은 존재 여부를 숨기려고 404로 답한다.
     // 조회 경로(RPL-476)도 같은 규칙이다: 같은 조직 매니저·고객 행의 개인정보를 돌려주지 않는다.
     // 서비스 계층에서 강제해 Controller를 거치지 않는 호출에도 적용된다.
@@ -73,8 +68,6 @@ public class UserServiceImpl implements UserService {
                 .name(request.name())
                 .role(UserRole.MANAGER)
                 .managerType(request.managerType())
-                .phoneEncrypted(request.phoneEncrypted())
-                .addressEncrypted(request.addressEncrypted())
                 .build();
 
         newUser.assignOrganization(UUID.randomUUID());
@@ -115,7 +108,10 @@ public class UserServiceImpl implements UserService {
     @Transactional
     @Override
     public UserResponse updateUser(UUID publicId, UserUpdateRequest request, UserPrincipal requester) {
-        User user = findUserEntityByPublicId(publicId);
+        // users에 없으면 매니저 저장소에서 본인만 찾는다. 이렇게 찾은 매니저는 플랫폼 계정이라 아래에서 바뀌는 값이 없다.
+        User user = userRepository.findByPublicId(publicId)
+                .or(() -> managers.findOwnProfile(requesterOf(requester), publicId))
+                .orElseThrow(() -> new CustomException(ExceptionStatus.USER_NOT_FOUND));
 
         // Customer는 Product Customer API의 제한된 필드만 변경할 수 있다.
         // Legacy User mutation을 통해 비밀번호·PII를 우회 변경하지 못하게 경계를 닫는다.
@@ -125,6 +121,7 @@ public class UserServiceImpl implements UserService {
         requireSelf(user, requester);
 
         if (request.password() != null && !request.password().isBlank()) {
+            // 플랫폼으로 가입한 매니저의 비밀번호는 공통 Identity가 맡는다.
             if (user.getExternalAccountId() != null) {
                 throw new CustomException(ExceptionStatus.ACCESS_DENIED);
             }
@@ -140,12 +137,6 @@ public class UserServiceImpl implements UserService {
                 // 새로 만들지 않고 기존 계약대로 Legacy 컬럼만 갱신한다.
                 user.updatePassword(passwordEncoder.encode(request.password()));
             }
-        }
-        if (request.phoneEncrypted() != null) {
-            user.updatePhoneEncrypted(request.phoneEncrypted());
-        }
-        if (request.addressEncrypted() != null) {
-            user.updateAddressEncrypted(request.addressEncrypted());
         }
 
         return UserResponse.from(user);

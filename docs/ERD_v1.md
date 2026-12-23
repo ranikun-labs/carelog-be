@@ -18,6 +18,7 @@ role varchar(20) [not null] // 'MANAGER', 'CUSTOMER'
 manager_type varchar(30) // 'PHYSICAL_THERAPIST', 'REAL_ESTATE_AGENT' 등
 
 // 개인정보는 서버가 저장 전에 암호화한다. 대상 필드와 방식은 RPL-424의 결정을 따른다.
+// 매니저의 전화·주소는 받지 않는다(RPL-606). 예전에 저장된 값은 남아 있을 수 있다.
 phone_encrypted text
 address_encrypted text
 

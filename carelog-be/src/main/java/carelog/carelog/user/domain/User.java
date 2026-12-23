@@ -50,6 +50,7 @@ public class User extends TenantBaseEntity {
     @Column(name = "manager_type")
     private ManagerType managerType;
 
+    // 매니저의 전화·주소는 받지도 돌려주지도 않는다. 고객과 같은 표를 쓰고 저장된 값을 지우지 않으므로 열은 남긴다.
     @Column(name = "phone_encrypted")
     private String phoneEncrypted;
 
