@@ -55,6 +55,10 @@ final class JournalDynamoMapper {
     private static final long EPOCH_DAY_OFFSET = 1_000_000_000_000L;
     private static final long EPOCH_SECOND_OFFSET = 100_000_000_000_000_000L;
 
+    /** 마이크로초까지 있는 시각과 계정 ID. 저장되는 값 가운데 가장 길다. */
+    private static final String LONGEST_TIME = "2026-12-01T01:02:03.123456Z";
+    private static final String LONGEST_AUDITOR = new UUID(0, 0).toString();
+
     private static final TypeReference<Map<String, Object>> JSON_OBJECT = new TypeReference<>() {
     };
 
@@ -131,6 +135,22 @@ final class JournalDynamoMapper {
     static int sizeOf(Map<String, AttributeValue> item) {
         return item.keySet().stream().mapToInt(name -> attributeSize(item, name)).sum()
                 + Stream.of("pk", "sk", LIST_KEY).mapToInt(name -> attributeSize(item, name)).sum();
+    }
+
+    /**
+     * 이 일지가 대체됐을 때 가장 커질 수 있는 크기. 대체하면 상태와 목록 키가 길어지고 수정한 시각과 사람이 바뀐다.
+     * 저장할 때 이 크기로 확인해야 저장된 일지를 언제나 수정할 수 있다.
+     */
+    static int largestSizeOf(Map<String, AttributeValue> item) {
+        Map<String, AttributeValue> superseded = new HashMap<>(item);
+        superseded.put("status", s(JournalStatus.SUPERSEDED.name()));
+        superseded.put(LIST_KEY, s(text(item, LIST_KEY)
+                .replaceFirst("^" + JournalStatus.ACTIVE, JournalStatus.SUPERSEDED.name())));
+        superseded.put("updatedAt", s(LONGEST_TIME));
+        if (text(item, "updatedBy").length() < LONGEST_AUDITOR.length()) {
+            superseded.put("updatedBy", s(LONGEST_AUDITOR));
+        }
+        return Math.max(sizeOf(item), sizeOf(superseded));
     }
 
     private static int attributeSize(Map<String, AttributeValue> item, String name) {

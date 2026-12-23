@@ -40,6 +40,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -377,35 +378,59 @@ class DynamoRelationJournalRepositoryAdapterLocalIntegrationTest extends Relatio
         verify(client, never()).transactWriteItems(any(TransactWriteItemsRequest.class));
     }
 
-    /** 우리가 계산한 크기가 저장소의 한도와 맞는지 실제 저장으로 확인한다. */
+    /**
+     * 저장할 수 있는 가장 큰 일지를 실제로 저장하고 수정해, 계산한 크기가 저장소의 한도와 맞는지 확인한다.
+     * 저장할 때는 시각과 작성자를 짧게, 수정할 때는 길게 해 대체된 항목이 가장 많이 늘어나게 한다.
+     */
     @Test
-    void 저장_한도_바로_아래는_저장되고_넘으면_413이며_아무것도_쓰지_않는다() {
+    void 저장할_수_있는_가장_큰_일지도_수정할_수_있고_넘으면_413이며_아무것도_쓰지_않는다() {
         UUID org = UUID.randomUUID();
         Relation relation = newRelation(org);
-        RelationJournalRepository repository = adapter(tables.client, KEYS,
-                Clock.fixed(Instant.parse("2026-12-01T01:02:03.123456Z"), ZoneOffset.UTC));
-        RelationJournal probe = inOrganization(org, () -> repository.save(sized(relation, 3_000)));
-        int probeSize = JournalDynamoMapper.sizeOf(item(probe));
-        // 평문 3바이트가 암호문 4글자가 된다
-        int largest = 3_000 + (DynamoRelationJournalRepositoryAdapter.MAX_ITEM_BYTES - probeSize) / 4 * 3;
-
-        RelationJournal saved = inOrganization(org, () -> repository.save(sized(relation, largest)));
+        RelationJournalRepository shortest = adapter("2026-12-01T00:00:00Z", "SYSTEM");
+        RelationJournalRepository longest = adapter("2026-12-01T01:02:03.123456Z", UUID.randomUUID().toString());
+        // 저장되지 않을 만큼 큰 값에서 시작해 처음 저장되는 크기를 찾는다. 평문 3바이트가 암호문 4글자가 된다
+        int length = 309_000;
+        RelationJournal largest = null;
+        while (largest == null) {
+            RelationJournal candidate = sized(relation, length);
+            try {
+                largest = inOrganization(org, () -> shortest.save(candidate));
+            } catch (CustomException tooLarge) {
+                assertThat(tooLarge.getExceptionStatus()).isEqualTo(ExceptionStatus.JOURNAL_TOO_LARGE);
+                assertThat(items(relation)).isEmpty();
+                length -= 3;
+            }
+        }
+        RelationJournal saved = largest;
+        int tooLong = length + 3;
 
         assertThat(JournalDynamoMapper.sizeOf(item(saved)))
-                .isBetween(DynamoRelationJournalRepositoryAdapter.MAX_ITEM_BYTES - 3,
+                .isBetween(DynamoRelationJournalRepositoryAdapter.MAX_ITEM_BYTES - 100,
                         DynamoRelationJournalRepositoryAdapter.MAX_ITEM_BYTES);
-        assertThat(find(org, saved.getPublicId(), relation, JournalStatus.ACTIVE)).get()
-                .extracting(found -> ((String) found.getCaseData().get("a")).length()).isEqualTo(largest);
-        assertStatus(() -> inOrganization(org, () -> repository.save(sized(relation, largest + 3))),
-                ExceptionStatus.JOURNAL_TOO_LARGE);
-        assertStatus(() -> inOrganization(org, () -> repository.replaceActiveRevision(probe.getPublicId(), relation,
-                existing -> {
-                    RelationJournal revision = RelationJournal.createAsRevision(relation, null, "제목",
-                            LocalDate.of(2026, 12, 1), Map.of("a", "a".repeat(largest)), Map.of("b", "bbb"), existing);
-                    revision.assignOrganization(org);
-                    return revision;
-                })), ExceptionStatus.JOURNAL_TOO_LARGE);
-        assertThat(items(relation)).hasSize(2);
+        assertStatus(() -> inOrganization(org, () -> longest.replaceActiveRevision(saved.getPublicId(), relation,
+                existing -> sizedRevision(existing, tooLong))), ExceptionStatus.JOURNAL_TOO_LARGE);
+        assertThat(items(relation)).hasSize(1);
+
+        inOrganization(org, () -> longest.replaceActiveRevision(saved.getPublicId(), relation,
+                existing -> revisionOf(existing, org, "수정"))).orElseThrow();
+
+        assertThat(find(org, saved.getPublicId(), relation, JournalStatus.SUPERSEDED)).get()
+                .extracting(found -> ((String) found.getCaseData().get("a")).length()).isEqualTo(tooLong - 3);
+        assertThat(JournalDynamoMapper.sizeOf(item(saved)))
+                .isLessThanOrEqualTo(DynamoRelationJournalRepositoryAdapter.MAX_ITEM_BYTES);
+    }
+
+    private static DynamoRelationJournalRepositoryAdapter adapter(String now, String auditor) {
+        return new DynamoRelationJournalRepositoryAdapter(tables.client, LocalJournalTables.JOURNALS,
+                LocalJournalTables.RELATIONS, Clock.fixed(Instant.parse(now), ZoneOffset.UTC),
+                () -> Optional.of(auditor), new ObjectMapper(), KEYS.open());
+    }
+
+    private static RelationJournal sizedRevision(RelationJournal existing, int length) {
+        RelationJournal revision = RelationJournal.createAsRevision(existing.getRelation(), null, "제목",
+                LocalDate.of(2026, 12, 1), Map.of("a", "a".repeat(length)), null, existing);
+        revision.assignOrganization(existing.getOrganizationId());
+        return revision;
     }
 
     private static RelationJournal sized(Relation relation, int length) {
