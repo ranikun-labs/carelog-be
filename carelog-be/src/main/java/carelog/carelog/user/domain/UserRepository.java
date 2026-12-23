@@ -31,6 +31,10 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query(value = "SELECT EXISTS (SELECT 1 FROM users WHERE account_id = :accountId)", nativeQuery = true)
     boolean localAccountExistsIncludingDeleted(@Param("accountId") UUID accountId);
 
+    /** 유일성 제약({@code users_user_id_key}, {@code users_email_key})처럼 삭제된 행까지 글자 그대로 비교한다. */
+    @Query(value = "SELECT EXISTS (SELECT 1 FROM users WHERE user_id = :userId OR email = :email)", nativeQuery = true)
+    boolean userIdOrEmailExistsIncludingDeleted(@Param("userId") String userId, @Param("email") String email);
+
     // --- Step B: Customer 조회 ---
     List<User> findAllByRole(UserRole role);
 

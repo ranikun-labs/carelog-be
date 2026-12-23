@@ -8,12 +8,16 @@ import carelog.carelog.auth.app.port.TokenSessionPort;
 import carelog.carelog.auth.web.dto.request.TokenRefreshRequest;
 import carelog.carelog.common.web.exception.CustomException;
 import carelog.carelog.common.web.exception.ExceptionStatus;
+import carelog.carelog.user.app.UserService;
 import carelog.carelog.user.app.projection.ExternalManagerProjectionService;
 import carelog.carelog.user.app.projection.ExternalManagerProjectionService.Projection;
 import carelog.carelog.user.app.projection.ExternalManagerProjectionService.ProjectionConflictException;
 import carelog.carelog.user.app.projection.ExternalManagerProjectionStore;
+import carelog.carelog.user.domain.ManagerType;
 import carelog.carelog.user.domain.User;
 import carelog.carelog.user.domain.UserRepository;
+import carelog.carelog.user.web.dto.ManagerCreateRequest;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -38,6 +42,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -70,6 +75,7 @@ class ExternalManagerProjectionDynamoStoreWiringIntegrationTest {
     @Autowired private ExternalManagerProjectionStore store;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private UserRepository users;
+    @Autowired private UserService userService;
     @Autowired private MockMvc mockMvc;
     @Autowired private AuthService auth;
     @Autowired private JwtTokenProvider tokens;
@@ -219,6 +225,61 @@ class ExternalManagerProjectionDynamoStoreWiringIntegrationTest {
         UUID fresh = UUID.randomUUID();
         enroll(fresh).andExpect(status().isCreated());
         enroll(fresh).andExpect(status().isCreated());
+    }
+
+    /** 같은 요청을 PostgreSQL 저장소에도 보내 두 저장소의 판정이 같은지 함께 본다. */
+    @Test
+    void 옛_저장소의_이메일이나_로그인_ID를_다른_계정이_쓰면_탈퇴했어도_두_저장소가_똑같이_거절한다() {
+        UUID platform = UUID.randomUUID();
+        users.saveAndFlush(User.externalManager(
+                platform, "login-" + platform, platform + "@example.test", "담당자", UUID.randomUUID()));
+        String local = "l" + UUID.randomUUID().toString().substring(0, 12);
+        userService.createManager(new ManagerCreateRequest(
+                local, local + "@example.test", "password123!", "담당자", ManagerType.PHYSICAL_THERAPIST));
+        var before = TABLES.all(LocalOrganizationTables.ORGANIZATIONS);
+
+        for (boolean withdrawn : new boolean[]{false, true}) {
+            if (withdrawn) {
+                jdbc.update("UPDATE users SET deleted_at = now() WHERE user_id IN (?, ?)", "login-" + platform, local);
+            }
+            for (String login : List.of("login-" + platform, local)) {
+                String email = login.replace("login-", "") + "@example.test";
+                assertBothStores(false, "new-" + UUID.randomUUID(), email);
+                assertBothStores(false, login, UUID.randomUUID() + "@example.test");
+            }
+        }
+
+        assertThat(TABLES.all(LocalOrganizationTables.ORGANIZATIONS)).containsExactlyInAnyOrderElementsOf(before);
+        // PostgreSQL의 유일성 제약처럼 대소문자와 공백이 다르면 다른 값이다
+        assertBothStores(true, "LOGIN-" + platform, platform + "@EXAMPLE.test");
+        assertBothStores(true, " login-" + platform, " " + platform + "@example.test");
+    }
+
+    private void assertBothStores(boolean accepted, String login, String email) {
+        UUID account = UUID.randomUUID();
+        var postgres = new JpaExternalManagerProjectionStore(users, jdbc);
+        for (ThrowingCallable signUp : List.<ThrowingCallable>of(
+                () -> transactions.executeWithoutResult(status -> {
+                    postgres.project(account, login, email, "담당자");
+                    status.setRollbackOnly();
+                }),
+                () -> store.project(account, login, email, "담당자"))) {
+            if (accepted) {
+                assertThatCode(signUp).doesNotThrowAnyException();
+            } else {
+                assertThatThrownBy(signUp).isInstanceOf(ProjectionConflictException.class);
+            }
+        }
+    }
+
+    @Test
+    void 이미_옮긴_매니저는_옛_행에_같은_이메일과_로그인_ID가_남아_있어도_재시도가_성공한다() {
+        Projection moved = signUp("담당자");
+        UUID account = moved.externalAccountId();
+        users.saveAndFlush(User.externalManager(
+                account, "login-" + account, account + "@example.test", "담당자", UUID.randomUUID()));
+
+        assertThat(service.project(account, "login-" + account, account + "@example.test", "담당자")).isEqualTo(moved);
     }
 
     /** 열 이름을 잠시 바꿔 실제 조회 실패를 만든다. */
