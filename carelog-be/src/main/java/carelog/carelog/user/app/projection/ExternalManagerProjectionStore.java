@@ -28,6 +28,15 @@ public interface ExternalManagerProjectionStore {
      */
     Optional<User> findManagerByAccountId(UUID organizationId, UUID accountId);
 
+    /**
+     * 조직을 아직 모르는 로그인 단계에서 계정으로 찾는다. 조직, 역할, 공개 ID를 정할 때만 쓴다.
+     * 조직을 아는 요청은 {@link #findManagerByAccountId}를 쓴다.
+     *
+     * <p>삭제됐거나 가입을 마치지 않았으면 빈 값이다. 읽지 못했거나 저장된 값이 어긋나면 빈 값이 아니라 예외다.
+     * 돌려주는 값의 제한과 로컬 계정 처리는 {@link #findManagerByAccountId}와 같다.
+     */
+    Optional<User> findForSignIn(UUID accountId);
+
     /** 공개 ID로 찾은 매니저. 조직과 삭제 조건, 돌려주는 값의 제한은 {@link #findManagerByAccountId}와 같다. */
     Optional<User> findManagerByPublicId(UUID organizationId, UUID publicId);
 }

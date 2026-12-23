@@ -2,7 +2,8 @@ package carelog.carelog.auth.web.internal;
 
 import carelog.carelog.auth.app.adapter.LegacyCrmIdentityProjectionAdapter;
 import carelog.carelog.common.web.exception.GlobalExceptionHandler;
-import carelog.carelog.user.domain.UserRepository;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionStore;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -52,7 +53,7 @@ class InternalIdentityClaimsLoopbackTest {
     private MockMvc mockMvc;
 
     @MockitoBean
-    private UserRepository userRepository;
+    private ExternalManagerProjectionStore managers;
 
     @Test
     void claimsLoopbackOnly_deniesVpcPeerEvenWithValidCredential() throws Exception {
@@ -60,7 +61,7 @@ class InternalIdentityClaimsLoopbackTest {
                 .andExpect(status().isForbidden())
                 .andExpect(content().string(""));
 
-        verifyNoInteractions(userRepository);
+        verifyNoInteractions(managers);
     }
 
     @Test
@@ -69,12 +70,12 @@ class InternalIdentityClaimsLoopbackTest {
                         .header("X-Forwarded-For", "127.0.0.1"))
                 .andExpect(status().isForbidden());
 
-        verifyNoInteractions(userRepository);
+        verifyNoInteractions(managers);
     }
 
     @Test
     void claimsLoopbackOnly_loopbackPeerReachesExistingAuthAndProjection() throws Exception {
-        when(userRepository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
+        when(managers.findForSignIn(ACCOUNT_ID)).thenReturn(Optional.empty());
 
         mockMvc.perform(serviceGet(ACCOUNT_ID).with(remote("127.0.0.1")))
                 .andExpect(status().isNotFound());
@@ -88,7 +89,7 @@ class InternalIdentityClaimsLoopbackTest {
                         .header("X-Service-Secret", "wrong"))
                 .andExpect(status().isForbidden());
 
-        verifyNoInteractions(userRepository);
+        verifyNoInteractions(managers);
     }
 
     private static MockHttpServletRequestBuilder serviceGet(UUID accountId) {

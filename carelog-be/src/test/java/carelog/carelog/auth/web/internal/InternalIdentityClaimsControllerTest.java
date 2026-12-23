@@ -2,9 +2,9 @@ package carelog.carelog.auth.web.internal;
 
 import carelog.carelog.auth.app.adapter.LegacyCrmIdentityProjectionAdapter;
 import carelog.carelog.common.web.exception.GlobalExceptionHandler;
+import carelog.carelog.user.app.projection.ExternalManagerProjectionStore;
 import carelog.carelog.user.domain.ManagerType;
 import carelog.carelog.user.domain.User;
-import carelog.carelog.user.domain.UserRepository;
 import carelog.carelog.user.domain.UserRole;
 import org.hibernate.annotations.SQLRestriction;
 import org.junit.jupiter.api.BeforeEach;
@@ -62,17 +62,17 @@ class InternalIdentityClaimsControllerTest {
     private MockMvc mockMvc;
 
     @MockitoBean
-    private UserRepository userRepository;
+    private ExternalManagerProjectionStore managers;
 
     @BeforeEach
     void resetRepository() {
-        reset(userRepository);
+        reset(managers);
     }
 
     @Test
     void activeAccount_returnsExactlyTheThreeApprovedClaims() throws Exception {
         User user = manager();
-        when(userRepository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.of(user));
+        when(managers.findForSignIn(ACCOUNT_ID)).thenReturn(Optional.of(user));
 
         mockMvc.perform(serviceGet(ACCOUNT_ID))
                 .andExpect(status().isOk())
@@ -89,7 +89,7 @@ class InternalIdentityClaimsControllerTest {
     @Test
     void claimsLoopbackFlagOff_keepsVpcPeerOpenOnTheExistingContract() throws Exception {
         // claims-loopback-only 기본값(false): 롤백 window 동안 구 Core가 8080 http로 claims를 호출할 수 있어야 한다.
-        when(userRepository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
+        when(managers.findForSignIn(ACCOUNT_ID)).thenReturn(Optional.empty());
 
         mockMvc.perform(get("/internal/identity/claims/{accountId}", ACCOUNT_ID)
                         .header("X-Service-Id", SERVICE_ID)
@@ -103,7 +103,7 @@ class InternalIdentityClaimsControllerTest {
 
     @Test
     void absentAccount_isNotFound() throws Exception {
-        when(userRepository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
+        when(managers.findForSignIn(ACCOUNT_ID)).thenReturn(Optional.empty());
 
         mockMvc.perform(serviceGet(ACCOUNT_ID))
                 .andExpect(status().isNotFound());
@@ -111,11 +111,11 @@ class InternalIdentityClaimsControllerTest {
 
     @Test
     void softDeletedAccount_isExcludedByTheSqlRestrictionAndIsNotFound() throws Exception {
-        // User.@SQLRestriction("deleted_at IS NULL")로 인해 UserRepository.findByAccountId는
+        // User.@SQLRestriction("deleted_at IS NULL")로 인해 저장소는
         // soft-deleted 행을 애초에 반환하지 않는다 — 인증 실패가 아니라 정상 projection 부재다.
         assertThat(User.class.getAnnotation(SQLRestriction.class).value())
                 .isEqualTo("deleted_at IS NULL");
-        when(userRepository.findByAccountId(ACCOUNT_ID)).thenReturn(Optional.empty());
+        when(managers.findForSignIn(ACCOUNT_ID)).thenReturn(Optional.empty());
 
         mockMvc.perform(serviceGet(ACCOUNT_ID))
                 .andExpect(status().isNotFound());
@@ -126,7 +126,7 @@ class InternalIdentityClaimsControllerTest {
         mockMvc.perform(get("/internal/identity/claims/{accountId}", ACCOUNT_ID))
                 .andExpect(status().isForbidden());
 
-        verifyNoInteractions(userRepository);
+        verifyNoInteractions(managers);
     }
 
     @Test
@@ -136,7 +136,7 @@ class InternalIdentityClaimsControllerTest {
                         .header("X-Service-Secret", SERVICE_SECRET))
                 .andExpect(status().isForbidden());
 
-        verifyNoInteractions(userRepository);
+        verifyNoInteractions(managers);
     }
 
     @Test
@@ -146,7 +146,7 @@ class InternalIdentityClaimsControllerTest {
                         .header("X-Service-Secret", "wrong-secret"))
                 .andExpect(status().isForbidden());
 
-        verifyNoInteractions(userRepository);
+        verifyNoInteractions(managers);
     }
 
     @Test
@@ -162,7 +162,7 @@ class InternalIdentityClaimsControllerTest {
                         .header("X-Public-Id", ACCOUNT_ID.toString()))
                 .andExpect(status().isForbidden());
 
-        verifyNoInteractions(userRepository);
+        verifyNoInteractions(managers);
     }
 
     @Test
@@ -171,12 +171,12 @@ class InternalIdentityClaimsControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string(""));
 
-        verifyNoInteractions(userRepository);
+        verifyNoInteractions(managers);
     }
 
     @Test
     void projectionRuntimeFailure_isInternalServerError() throws Exception {
-        when(userRepository.findByAccountId(ACCOUNT_ID))
+        when(managers.findForSignIn(ACCOUNT_ID))
                 .thenThrow(new IllegalStateException("database unavailable"));
 
         mockMvc.perform(serviceGet(ACCOUNT_ID))
@@ -191,7 +191,7 @@ class InternalIdentityClaimsControllerTest {
                         .header("X-Service-Secret", SERVICE_SECRET))
                 .andExpect(status().isForbidden());
 
-        verifyNoInteractions(userRepository);
+        verifyNoInteractions(managers);
     }
 
     @Test
@@ -205,7 +205,7 @@ class InternalIdentityClaimsControllerTest {
                         .header("X-Service-Secret", SERVICE_SECRET))
                 .andExpect(status().isForbidden());
 
-        verifyNoInteractions(userRepository);
+        verifyNoInteractions(managers);
     }
 
     @Test
