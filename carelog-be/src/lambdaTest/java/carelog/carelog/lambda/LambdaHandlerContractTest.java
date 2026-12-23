@@ -1,0 +1,196 @@
+package carelog.carelog.lambda;
+
+import carelog.carelog.common.config.TenantContext;
+import com.amazonaws.services.lambda.runtime.Context;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.testcontainers.containers.PostgreSQLContainer;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * API Gateway REST 프록시 이벤트로 {@link StreamLambdaHandler}를 직접 호출하는 계약 시험(RPL-638).
+ *
+ * <p>DB는 Testcontainers PostgreSQL을 쓴다(Docker 필요, PR CI에서 실행). Lambda 프로필은 기동 때 Flyway를 돌리지
+ * 않으므로, 이 시험이 시작 전에 같은 V 파일을 직접 적용한다. 값은 모두 시험용 가짜다.
+ */
+class LambdaHandlerContractTest {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final String GATEWAY_SECRET = "lambda-test-gateway-secret";
+    private static final String ALLOWED_ORIGIN = "https://lambda-contract-test.invalid";
+    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @BeforeAll
+    static void startPostgresAndConfigureLambdaEnvironment() {
+        POSTGRES.start();
+        Flyway.configure()
+                .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .locations("classpath:db/migration")
+                .load()
+                .migrate();
+        // 환경 변수 대신 시스템 속성으로 넣는다(Spring placeholder는 둘 다 읽는다). StreamLambdaHandler 초기화 전에 설정한다.
+        System.setProperty("SPRING_DATASOURCE_URL", POSTGRES.getJdbcUrl());
+        System.setProperty("SPRING_DATASOURCE_USERNAME", POSTGRES.getUsername());
+        System.setProperty("SPRING_DATASOURCE_PASSWORD", POSTGRES.getPassword());
+        System.setProperty("CARELOG_DB_SSLMODE", "disable");
+        System.setProperty("REDIS_HOST", "localhost");
+        System.setProperty("REDIS_PORT", "6379");
+        System.setProperty("VALKEY_TLS_ENABLED", "false");
+        System.setProperty("JWT_SECRET_KEY", "lambda-contract-test-signing-key-at-least-32-bytes");
+        System.setProperty("JWT_ACCESS_TOKEN_VALIDITY", "3600000");
+        System.setProperty("JWT_REFRESH_TOKEN_VALIDITY", "86400000");
+        System.setProperty("GATEWAY_INTERNAL_SECRET", GATEWAY_SECRET);
+        System.setProperty("CARELOG_CORS_ALLOWED_ORIGINS", ALLOWED_ORIGIN);
+    }
+
+    @Test
+    void startsAndRefusesUnauthenticatedBusinessRequestsLikeEcs() throws Exception {
+        // 첫 호출이 컨텍스트 기동을 겸한다. 인증 헤더가 없는 업무 요청은 ECS와 같은 401이어야 한다.
+        JsonNode response = invoke(event("GET", "/api/v1/users/customers", headers(), null, "203.0.113.7"));
+        assertThat(response.get("statusCode").asInt()).isEqualTo(401);
+    }
+
+    @Test
+    void customerCreateAndListKeepTheExistingContractAndUtf8() throws Exception {
+        Map<String, String> manager = managerHeaders(UUID.randomUUID(), UUID.randomUUID());
+        String name = "한글 고객 " + UUID.randomUUID().toString().substring(0, 8);
+        JsonNode created = invoke(event("POST", "/api/v1/users/customers", withJson(manager),
+                "{\"displayName\":\"" + name + "\",\"customerMemo\":\"메모 한글\"}", "198.51.100.2"));
+        assertThat(created.get("statusCode").asInt()).isEqualTo(201);
+        assertThat(body(created).at("/data/displayName").asText()).isEqualTo(name);
+
+        JsonNode listed = invoke(event("GET", "/api/v1/users/customers", headers(manager), null, "198.51.100.2"));
+        assertThat(listed.get("statusCode").asInt()).isEqualTo(200);
+        assertThat(body(listed).get("data").toString()).contains(name);
+        assertThat(TenantContext.get()).as("요청이 끝나면 TenantContext는 비어 있어야 한다").isNull();
+    }
+
+    @Test
+    void wrongGatewaySecretAndMissingUserAreRefusedAsBefore() throws Exception {
+        Map<String, String> wrongSecret = managerHeaders(UUID.randomUUID(), UUID.randomUUID());
+        wrongSecret.put("X-Gateway-Secret", "wrong");
+        JsonNode forbidden = invoke(event("GET", "/api/v1/users/customers", headers(wrongSecret), null, "198.51.100.2"));
+        assertThat(forbidden.get("statusCode").asInt()).isEqualTo(403);
+
+        Map<String, String> noUser = new LinkedHashMap<>();
+        noUser.put("X-Gateway-Secret", GATEWAY_SECRET);
+        noUser.put("X-Role", "MANAGER");
+        JsonNode unauthorized = invoke(event("GET", "/api/v1/users/customers", headers(noUser), null, "198.51.100.2"));
+        assertThat(unauthorized.get("statusCode").asInt()).isEqualTo(401);
+    }
+
+    @Test
+    void organizationBIsolatedFromOrganizationA() throws Exception {
+        Map<String, String> managerA = managerHeaders(UUID.randomUUID(), UUID.randomUUID());
+        Map<String, String> managerB = managerHeaders(UUID.randomUUID(), UUID.randomUUID());
+        String nameA = "조직A 고객 " + UUID.randomUUID();
+        JsonNode created = invoke(event("POST", "/api/v1/users/customers", withJson(managerA),
+                "{\"displayName\":\"" + nameA + "\"}", "198.51.100.2"));
+        assertThat(created.get("statusCode").asInt()).isEqualTo(201);
+        String publicId = body(created).at("/data/publicId").asText();
+
+        JsonNode listB = invoke(event("GET", "/api/v1/users/customers", headers(managerB), null, "198.51.100.2"));
+        assertThat(body(listB).get("data").toString()).doesNotContain(nameA);
+        JsonNode detailB = invoke(event("GET", "/api/v1/users/customers/" + publicId, headers(managerB), null, "198.51.100.2"));
+        assertThat(detailB.get("statusCode").asInt()).isNotEqualTo(200);
+        assertThat(TenantContext.get()).isNull();
+    }
+
+    @Test
+    void internalPathsStayClosedWhateverTheSourceIp() throws Exception {
+        String claimsPath = "/api/v1/internal/identity/claims/" + UUID.randomUUID();
+        String enrollmentPath = "/api/v1/internal/v1/identity/carelog/enrollments/" + UUID.randomUUID();
+        // null은 identity 없는 이벤트(원격 주소 127.0.0.1로 보임), 127.0.0.1과 10.x는 loopback·내부망 흉내 값이다.
+        for (String sourceIp : new String[] {null, "127.0.0.1", "10.0.0.5"}) {
+            JsonNode claims = invoke(event("GET", claimsPath, managerHeaders(UUID.randomUUID(), UUID.randomUUID()), null, sourceIp));
+            assertThat(claims.get("statusCode").asInt()).as("claims from " + sourceIp).isEqualTo(403);
+            JsonNode enrollment = invoke(event("PUT", enrollmentPath, headers(), "{}", sourceIp));
+            assertThat(enrollment.get("statusCode").asInt()).as("enrollment from " + sourceIp).isEqualTo(403);
+        }
+    }
+
+    // --- 이벤트 조립 도우미: API Gateway REST(v1) 프록시 이벤트 모양을 그대로 만든다 ---
+
+    static Map<String, String> headers() {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("X-Gateway-Secret", GATEWAY_SECRET);
+        return headers;
+    }
+
+    static Map<String, String> headers(Map<String, String> base) {
+        return new LinkedHashMap<>(base);
+    }
+
+    static Map<String, String> managerHeaders(UUID organizationId, UUID accountId) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("X-Gateway-Secret", GATEWAY_SECRET);
+        headers.put("X-Role", "MANAGER");
+        headers.put("X-User-Id", accountId.toString());
+        headers.put("X-Organization-Id", organizationId.toString());
+        headers.put("X-Public-Id", UUID.randomUUID().toString());
+        headers.put("Idempotency-Key", UUID.randomUUID().toString());
+        return headers;
+    }
+
+    static Map<String, String> withJson(Map<String, String> base) {
+        Map<String, String> headers = new LinkedHashMap<>(base);
+        headers.put("Content-Type", "application/json; charset=UTF-8");
+        return headers;
+    }
+
+    static String event(String method, String path, Map<String, String> headers, String body, String sourceIp) throws Exception {
+        ObjectNode event = MAPPER.createObjectNode();
+        event.put("resource", "/{proxy+}");
+        event.put("path", path);
+        event.put("httpMethod", method);
+        ObjectNode single = event.putObject("headers");
+        ObjectNode multi = event.putObject("multiValueHeaders");
+        headers.forEach((key, value) -> {
+            single.put(key, value);
+            multi.putArray(key).add(value);
+        });
+        event.putNull("queryStringParameters");
+        event.putNull("multiValueQueryStringParameters");
+        event.putNull("pathParameters");
+        event.putNull("stageVariables");
+        if (body != null) {
+            event.put("body", body);
+        } else {
+            event.putNull("body");
+        }
+        event.put("isBase64Encoded", false);
+        ObjectNode requestContext = event.putObject("requestContext");
+        requestContext.put("path", path);
+        requestContext.put("httpMethod", method);
+        requestContext.put("resourcePath", "/{proxy+}");
+        if (sourceIp != null) {
+            requestContext.putObject("identity").put("sourceIp", sourceIp);
+        }
+        return MAPPER.writeValueAsString(event);
+    }
+
+    static JsonNode invoke(String eventJson) throws Exception {
+        Context context = Mockito.mock(Context.class);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        new StreamLambdaHandler().handleRequest(
+                new ByteArrayInputStream(eventJson.getBytes(StandardCharsets.UTF_8)), out, context);
+        return MAPPER.readTree(out.toByteArray());
+    }
+
+    static JsonNode body(JsonNode response) throws Exception {
+        return MAPPER.readTree(response.get("body").asText());
+    }
+}
