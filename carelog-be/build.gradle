@@ -155,6 +155,9 @@ dependencies {
     // Spring Boot 3.4.5와 같은 Boot 버전(3.4.5, Security 6.4.5)으로 빌드된 컨테이너 어댑터. Boot 버전은 올리지 않는다.
     lambdaImplementation 'com.amazonaws.serverless:aws-serverless-java-container-springboot3:2.1.5'
     lambdaImplementation 'com.amazonaws:aws-lambda-java-core:1.4.1'
+    // 비밀 로딩(RPL-638): Lambda 전용. 기본 bootJar·main classpath에는 들어가지 않는다.
+    lambdaImplementation platform('software.amazon.awssdk:bom:2.60.3')
+    lambdaImplementation 'software.amazon.awssdk:secretsmanager'
 }
 
 // Lambda 시험. PR CI(lambda-pr-ci.yml)에서만 명시적으로 돈다. 기존 test·check 배선은 바꾸지 않는다.
@@ -177,7 +180,8 @@ tasks.register('lambdaTestTask', Test) {
 }
 
 // Lambda 배포 zip: 클래스·리소스는 루트, 의존성 jar는 lib/. 핸들러는 StreamLambdaHandler::handleRequest.
-// RDS CA 번들은 prod와 같은 파일을 zip 루트 rds-ca.pem으로 넣는다(lambda 프로필이 /var/task/rds-ca.pem을 읽는다).
+// RDS CA 번들은 docker/rds-ca/ap-northeast-2-bundle.pem(prod 컨테이너가 /run/rds-ca.pem으로 쓰는 것과 같은 파일)을
+// zip 루트 rds-ca.pem으로 넣는다. lambda 프로필의 sslrootcert가 /var/task/rds-ca.pem을 읽는다.
 tasks.register('lambdaZip', Zip) {
     group = 'build'
     description = 'AWS Lambda 배포 zip(bootJar·Docker 이미지와 무관).'

@@ -7,6 +7,7 @@ ECS 배포는 그대로 두고, 같은 Spring 앱을 AWS Lambda(API Gateway 프�
 - `lambda` source set: Lambda 진입점(`StreamLambdaHandler`)과 Lambda 전용 구성만 있다. ECS 이미지(bootJar)에는 들어가지 않는다.
 - `lambdaZip`: 클래스·리소스는 zip 루트, 의존성 jar는 `lib/`. RDS CA 번들을 `rds-ca.pem`으로 함께 넣는다.
 - `lambda` 프로필(`application-lambda.yml`): ECS의 `prod`와 같은 API·CORS·문서 노출 설정을 쓰되, Lambda 제약만 바꾼다.
+- 비밀 로딩(`ProtectedValueEnvironmentPostProcessor`, lambda source set 전용): `APP_PROTECTED_VALUE_REFS`에 적힌 비밀을 Secrets Manager에서 읽어 최우선 속성으로 넣는다. `software.amazon.awssdk:secretsmanager`는 `lambdaImplementation`에만 있다.
 - 내부 경로 가드(`LambdaInternalPathGuard`): `/internal/**`을 원격 주소와 무관하게 403으로 막는다.
 - 핸들러 핵심 값: `carelog.carelog.lambda.StreamLambdaHandler::handleRequest`
 
@@ -23,10 +24,19 @@ ECS 배포는 그대로 두고, 같은 Spring 앱을 AWS Lambda(API Gateway 프�
 - `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`(비밀)
 - `REDIS_HOST`, `REDIS_PORT`
 - `JWT_SECRET_KEY`(비밀), `JWT_ACCESS_TOKEN_VALIDITY`, `JWT_REFRESH_TOKEN_VALIDITY`
-- `GATEWAY_INTERNAL_SECRET`(비밀): 게이트웨이 헤더 검증. lambda 프로필이 `gateway.internal-secret`으로 연결한다.
+- `GATEWAY_INTERNAL_SECRET`(비밀): 게이트웨이 헤더 검증. lambda 프로필이 `gateway.internal-secret`으로 연결한다. 이 값은 `APP_PROTECTED_VALUE_REFS`로 주입해도 된다.
 - `CARELOG_CORS_ALLOWED_ORIGINS`: 운영 허용 출처 목록(ECS와 같은 값)
 
-기본값이 있어 선택인 항목: `CARELOG_DB_SSLMODE`(기본 verify-full), `CARELOG_RDS_CA_PATH`(기본 /var/task/rds-ca.pem), `VALKEY_TLS_ENABLED`(기본 true), `VALKEY_TIMEOUT`, `VALKEY_CONNECT_TIMEOUT`.
+기본값이 있어 선택인 항목: `CARELOG_RDS_CA_PATH`(기본 /var/task/rds-ca.pem), `DB_POOL_MAX_SIZE`(기본 2), `VALKEY_TLS_ENABLED`(기본 true), `VALKEY_TIMEOUT`, `VALKEY_CONNECT_TIMEOUT`.
+DB 연결의 `sslmode`는 `verify-full`로 고정이다. 환경 변수로 끌 수 없다.
+
+### 비밀 주입 계약 (`APP_PROTECTED_VALUE_REFS`, RPL-638)
+- 형식: JSON 객체. 키는 Spring 속성 이름, 값은 `<Secret ARN>` 또는 `<Secret ARN>#<JSON 키>`(비밀이 JSON 문서이고 그중 한 키만 쓸 때).
+- 같은 ARN은 한 번만 조회한다. 값은 최우선 속성 소스가 되어 같은 이름의 환경 변수보다 이긴다.
+- 실패(형식 오류, 잘못된 ARN, 빈 값, JSON 키 없음, 권한 거부, 시간 초과)는 기동을 멈춘다. 오류 메시지에는 속성 이름과 예외 종류만 남는다. 값, ARN, JSON 키, 응답 본문, SDK 메시지는 남기지 않는다.
+- 제한: 비밀 조회 전체 5초. 호출 하나는 남은 시간과 3초 중 짧은 쪽으로 자른다. 재시도는 SDK 기본 정책을 쓰며 같은 상한 안에서 돈다.
+- 필수 값이 이 계약으로도 환경 변수로도 없으면 `${...}` placeholder 때문에 기동이 실패한다.
+- 기본 ECS 산출물(bootJar)에는 이 로더와 `secretsmanager` jar가 없다. `dynamodb` 의존성이 이미 끌어오는 `aws-core`·`sdk-core` jar는 기존부터 있었다.
 시험은 위 항목에 합성 값을 넣는다. 실제 값은 시험 코드에 적지 않는다.
 
 ## 안 바뀐 것
@@ -36,9 +46,10 @@ ECS 배포는 그대로 두고, 같은 Spring 앱을 AWS Lambda(API Gateway 프�
 
 ## Lambda 제약에 맞춘 설정
 - Flyway: 기동 때 실행하지 않는다(`spring.flyway.enabled=false`). 스키마는 ECS 배포의 migration 단계가 먼저 적용한다.
-- DB 연결 풀: 실행 환경당 `maximum-pool-size=2`, `minimum-idle=0`.
+- DB 연결 풀: 실행 환경당 `maximum-pool-size`는 `DB_POOL_MAX_SIZE`(기본 2), `minimum-idle=0`, `idle-timeout=60000`(ms, 명시).
+- TLS: `sslmode=verify-full`, `sslrootcert=/var/task/rds-ca.pem`(zip 루트 `rds-ca.pem` = `docker/rds-ca/ap-northeast-2-bundle.pem`, prod의 `/run/rds-ca.pem`과 같은 파일). 시험 DB 컨테이너만 시험 전용 시스템 속성 `spring.datasource.hikari.data-source-properties.sslmode=disable`로 끈다.
   - 이유: 실행 환경은 요청을 하나씩 처리한다. 풀 2개면 트랜잭션 1개와 여유 1개가 있다. 유휴 환경이 연결을 잡고 있지 않게 min 0으로 둔다.
-  - 상한: 전체 연결 수는 동시 실행 환경 수 × 2다. Aurora `max_connections`를 넘지 않도록 예약 동시성으로 제한해야 한다.
+  - 상한: 전체 연결 수는 동시 실행 환경 수 × DB_POOL_MAX_SIZE다. Aurora `max_connections`를 넘지 않도록 예약 동시성으로 제한해야 한다.
 - 관리 포트: 따로 두지 않는다. Lambda 리스너는 하나다. health는 인증 체인 뒤에 있고 상태 확인 전용 예외는 없다.
 - 기동 시 DB 접속: `ddl-auto=validate` 때문에 첫 기동 때 스키마를 확인한다(콜드 스타트 비용).
 
