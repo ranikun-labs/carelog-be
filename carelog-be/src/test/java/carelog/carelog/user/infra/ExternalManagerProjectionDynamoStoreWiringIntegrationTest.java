@@ -12,6 +12,8 @@ import carelog.carelog.user.app.projection.ExternalManagerProjectionService;
 import carelog.carelog.user.app.projection.ExternalManagerProjectionService.Projection;
 import carelog.carelog.user.app.projection.ExternalManagerProjectionService.ProjectionConflictException;
 import carelog.carelog.user.app.projection.ExternalManagerProjectionStore;
+import carelog.carelog.user.domain.User;
+import carelog.carelog.user.domain.UserRepository;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -40,11 +42,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** 저장소를 DynamoDB로 바꾼 애플리케이션이 실제 설정으로 뜨고, 투영이 PostgreSQL에 아무것도 쓰지 않는지 확인한다. */
 @SpringBootTest(classes = CarelogApplication.class, properties = {
+        "carelog.identity.enrollment.enabled=true",
+        "carelog.identity.enrollment.service-secret="
+                + ExternalManagerProjectionDynamoStoreWiringIntegrationTest.ENROLLMENT_SECRET,
         "carelog.internal.identity-claims.enabled=true",
         "carelog.internal.identity-claims.service-secret="
                 + ExternalManagerProjectionDynamoStoreWiringIntegrationTest.SERVICE_SECRET})
@@ -56,11 +63,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ExternalManagerProjectionDynamoStoreWiringIntegrationTest {
 
     static final String SERVICE_SECRET = "test-platform-identity-service-secret-0123456789";
+    static final String ENROLLMENT_SECRET = "test-write-credential-01234567890123456789";
     private static final LocalOrganizationTables TABLES = new LocalOrganizationTables();
 
     @Autowired private ExternalManagerProjectionService service;
     @Autowired private ExternalManagerProjectionStore store;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private UserRepository users;
     @Autowired private MockMvc mockMvc;
     @Autowired private AuthService auth;
     @Autowired private JwtTokenProvider tokens;
@@ -193,6 +202,48 @@ class ExternalManagerProjectionDynamoStoreWiringIntegrationTest {
         for (String body : List.of(password, contact)) {
             mockMvc.perform(as(json(patch(path), body), me)).andExpect(status().isNotFound());
         }
+    }
+
+    @Test
+    void 옛_저장소에만_있는_매니저의_가입_요청은_탈퇴했어도_409이고_새_조직을_만들지_않는다() throws Exception {
+        UUID account = UUID.randomUUID();
+        users.saveAndFlush(User.externalManager(
+                account, "login-" + account, account + "@example.test", "담당자", UUID.randomUUID()));
+        var before = TABLES.all(LocalOrganizationTables.ORGANIZATIONS);
+
+        enroll(account).andExpect(status().isConflict()).andExpect(content().string(""));
+        jdbc.update("UPDATE users SET deleted_at = now() WHERE external_account_id = ?", account);
+        enroll(account).andExpect(status().isConflict()).andExpect(content().string(""));
+
+        assertThat(TABLES.all(LocalOrganizationTables.ORGANIZATIONS)).containsExactlyInAnyOrderElementsOf(before);
+        UUID fresh = UUID.randomUUID();
+        enroll(fresh).andExpect(status().isCreated());
+        enroll(fresh).andExpect(status().isCreated());
+    }
+
+    /** 열 이름을 잠시 바꿔 실제 조회 실패를 만든다. */
+    @Test
+    void 옛_저장소를_읽지_못한_가입_요청은_500이고_아무것도_만들지_않으며_복구되면_성공한다(CapturedOutput output)
+            throws Exception {
+        UUID account = UUID.randomUUID();
+        var before = TABLES.all(LocalOrganizationTables.ORGANIZATIONS);
+
+        jdbc.execute("ALTER TABLE users RENAME COLUMN external_account_id TO external_account_id_broken");
+        try {
+            enroll(account).andExpect(status().isInternalServerError()).andExpect(content().string(""));
+        } finally {
+            jdbc.execute("ALTER TABLE users RENAME COLUMN external_account_id_broken TO external_account_id");
+        }
+
+        assertThat(TABLES.all(LocalOrganizationTables.ORGANIZATIONS)).containsExactlyInAnyOrderElementsOf(before);
+        assertThat(output.getAll()).doesNotContain(account + "@example.test");
+        enroll(account).andExpect(status().isCreated());
+    }
+
+    private ResultActions enroll(UUID account) throws Exception {
+        return mockMvc.perform(json(put("/internal/v1/identity/carelog/enrollments/" + account), """
+                {"userId": "login-%1$s", "email": "%1$s@example.test", "name": "담당자"}""".formatted(account))
+                .header("Authorization", "Bearer " + ENROLLMENT_SECRET));
     }
 
     private static MockHttpServletRequestBuilder json(MockHttpServletRequestBuilder request, String body) {
