@@ -4,9 +4,9 @@ import carelog.carelog.common.config.audit.AuditorAwareImpl;
 import carelog.carelog.common.idempotency.IdempotencyKeyReusedException;
 import carelog.carelog.common.idempotency.IdempotencyOperation;
 import carelog.carelog.common.idempotency.IdempotencyScope;
+import carelog.carelog.customer.domain.CustomerRepository;
 import carelog.carelog.customerevent.domain.CustomerEvent;
 import carelog.carelog.user.domain.User;
-import carelog.carelog.user.domain.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -50,7 +50,7 @@ class DynamoCustomerEventRepositoryAdapterTest {
             org, UUID.randomUUID(), IdempotencyOperation.CUSTOMER_EVENT_CREATE, "key");
     private final DynamoDbClient dynamoDb = mock(DynamoDbClient.class);
     private final DynamoCustomerEventRepositoryAdapter adapter = new DynamoCustomerEventRepositoryAdapter(
-            dynamoDb, "table", Clock.systemUTC(), new AuditorAwareImpl(), mock(UserRepository.class));
+            dynamoDb, "table", Clock.systemUTC(), new AuditorAwareImpl(), mock(CustomerRepository.class));
     private final AtomicInteger built = new AtomicInteger();
 
     @BeforeEach
