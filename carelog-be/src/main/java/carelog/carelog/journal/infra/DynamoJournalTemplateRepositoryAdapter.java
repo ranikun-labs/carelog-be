@@ -14,9 +14,13 @@ import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.GetItemResponse;
+import software.amazon.awssdk.services.dynamodb.model.Put;
 import software.amazon.awssdk.services.dynamodb.model.PutItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest;
 import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
+import software.amazon.awssdk.services.dynamodb.model.TransactWriteItem;
+import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest;
+import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
@@ -25,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * DynamoDB 기반 JournalTemplateRepository 구현. 기본값은 꺼져 있다({@code carelog.journal-template.store=dynamodb}일 때만 생성).
@@ -46,7 +51,11 @@ import java.util.UUID;
 @ConditionalOnProperty(prefix = "carelog.journal-template", name = "store", havingValue = "dynamodb")
 class DynamoJournalTemplateRepositoryAdapter implements JournalTemplateRepository {
 
+    static final int MAX_CREATE_ATTEMPTS = 10;
+
     private static final String SYSTEM = "SYSTEM";
+    private static final String CONDITION_FAILED = "ConditionalCheckFailed";
+    private static final String TRANSACTION_CONFLICT = "TransactionConflict";
 
     private final DynamoDbClient dynamoDb;
     private final String tableName;
@@ -89,31 +98,75 @@ class DynamoJournalTemplateRepositoryAdapter implements JournalTemplateRepositor
                 auditor
         );
 
-        PutItemRequest.Builder request = PutItemRequest.builder()
-                .tableName(tableName)
-                .item(mapper.toItem(template));
-        if (isNew) {
-            request.conditionExpression("attribute_not_exists(#pk)")
-                    .expressionAttributeNames(Map.of("#pk", "pk"));
-        } else {
-            request.conditionExpression("attribute_exists(#pk)")
-                    .expressionAttributeNames(Map.of("#pk", "pk"));
-        }
-
         try {
-            dynamoDb.putItem(request.build());
+            if (isNew) {
+                create(mapper.toItem(template));
+            } else {
+                dynamoDb.putItem(PutItemRequest.builder()
+                        .tableName(tableName)
+                        .item(mapper.toItem(template))
+                        .conditionExpression("attribute_exists(#pk)")
+                        .expressionAttributeNames(Map.of("#pk", "pk"))
+                        .build());
+            }
         } catch (RuntimeException e) {
             // 조건 실패뿐 아니라 모든 실패(네트워크·스로틀링 등)에서 엔티티 감사 값을 원래대로 되돌린다.
             template.recordAudit(previousCreatedAt, previousUpdatedAt, previousCreatedBy, previousUpdatedBy);
+            if (isNew && isCanceledBy(e, CONDITION_FAILED)) {
+                throw new IllegalStateException("같은 식별자의 진료 기록 템플릿이 이미 있어 생성을 거부했다", e);
+            }
             if (e instanceof ConditionalCheckFailedException) {
-                if (isNew) {
-                    throw new IllegalStateException("같은 식별자의 진료 기록 템플릿이 이미 있어 생성을 거부했다", e);
-                }
                 throw new IllegalStateException("저장된 적 없는 진료 기록 템플릿은 갱신할 수 없다", e);
             }
             throw e;
         }
         return template;
+    }
+
+    /**
+     * 요청 토큰이 있는 트랜잭션 1건으로 생성한다. 저장된 뒤 응답만 유실돼도 SDK 재시도가 같은 토큰을 보내
+     * 성공을 돌려받는다(토큰 유효 시간 10분). 조건부 PutItem이면 이때 자기가 만든 항목을 중복으로 오해한다.
+     * 같은 식별자의 동시 생성과 겹치면 새 토큰으로 다시 시도해, 중복인지 아닌지를 조건 검사로 확정한다.
+     */
+    private void create(Map<String, AttributeValue> item) {
+        TransactWriteItem write = TransactWriteItem.builder()
+                .put(Put.builder()
+                        .tableName(tableName)
+                        .item(item)
+                        .conditionExpression("attribute_not_exists(#pk)")
+                        .expressionAttributeNames(Map.of("#pk", "pk"))
+                        .build())
+                .build();
+        for (int attempt = 1; ; attempt++) {
+            try {
+                dynamoDb.transactWriteItems(TransactWriteItemsRequest.builder()
+                        .clientRequestToken(UUID.randomUUID().toString())
+                        .transactItems(write)
+                        .build());
+                return;
+            } catch (TransactionCanceledException e) {
+                if (attempt == MAX_CREATE_ATTEMPTS || !isCanceledBy(e, TRANSACTION_CONFLICT)) {
+                    throw e;
+                }
+                backOff(attempt, e);
+            }
+        }
+    }
+
+    /** 용량 초과·검증 실패로 취소된 쓰기를 중복이나 충돌로 오해하지 않도록 원인 코드를 정확히 비교한다. */
+    private static boolean isCanceledBy(RuntimeException e, String reasonCode) {
+        return e instanceof TransactionCanceledException canceled
+                && canceled.cancellationReasons().size() == 1
+                && reasonCode.equals(canceled.cancellationReasons().get(0).code());
+    }
+
+    private static void backOff(int attempt, TransactionCanceledException conflict) {
+        try {
+            Thread.sleep(ThreadLocalRandom.current().nextLong(5, 20L * attempt));
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw conflict;
+        }
     }
 
     @Override

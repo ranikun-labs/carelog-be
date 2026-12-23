@@ -9,13 +9,17 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.data.domain.AuditorAware;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+import software.amazon.awssdk.services.dynamodb.model.CancellationReason;
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.GetItemResponse;
+import software.amazon.awssdk.services.dynamodb.model.Put;
 import software.amazon.awssdk.services.dynamodb.model.PutItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest;
 import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
 import software.amazon.awssdk.services.dynamodb.model.ScanRequest;
+import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest;
+import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
@@ -81,9 +85,11 @@ class DynamoJournalTemplateRepositoryAdapterTest {
 
         JournalTemplate saved = adapter.save(template);
 
-        ArgumentCaptor<PutItemRequest> captor = ArgumentCaptor.forClass(PutItemRequest.class);
-        verify(dynamo).putItem(captor.capture());
-        PutItemRequest request = captor.getValue();
+        ArgumentCaptor<TransactWriteItemsRequest> captor = ArgumentCaptor.forClass(TransactWriteItemsRequest.class);
+        verify(dynamo).transactWriteItems(captor.capture());
+        assertThat(captor.getValue().clientRequestToken()).isNotBlank();
+        assertThat(captor.getValue().transactItems()).hasSize(1);
+        Put request = captor.getValue().transactItems().get(0).put();
         assertThat(request.tableName()).isEqualTo(TABLE);
         assertThat(request.conditionExpression()).isEqualTo("attribute_not_exists(#pk)");
         assertThat(request.item().get("pk").s()).isEqualTo("ORG#" + ORG);
@@ -132,13 +138,52 @@ class DynamoJournalTemplateRepositoryAdapterTest {
     @Test
     void 조건_실패면_거부하고_엔티티의_감사_값을_원래대로_되돌린다() {
         TenantContext.set(ORG);
-        when(dynamo.putItem(any(PutItemRequest.class)))
-                .thenThrow(ConditionalCheckFailedException.builder().message("condition").build());
+        when(dynamo.transactWriteItems(any(TransactWriteItemsRequest.class)))
+                .thenThrow(canceled("ConditionalCheckFailed"));
         JournalTemplate candidate = template("중복", ORG);
 
         assertThatThrownBy(() -> adapter.save(candidate)).isInstanceOf(IllegalStateException.class);
         assertThat(candidate.getCreatedAt()).isNull();
         assertThat(candidate.getCreatedBy()).isNull();
+    }
+
+    @Test
+    void 저장된_적_없는_템플릿_갱신은_거부한다() {
+        TenantContext.set(ORG);
+        when(dynamo.putItem(any(PutItemRequest.class)))
+                .thenThrow(ConditionalCheckFailedException.builder().message("condition").build());
+        JournalTemplate missing = JournalTemplate.restore(
+                UUID.randomUUID(), ORG, "없음", List.of(), JournalTemplateStatus.ACTIVE,
+                FIXED_NOW.minusDays(1), FIXED_NOW.minusDays(1), "SYSTEM", "SYSTEM");
+
+        assertThatThrownBy(() -> adapter.save(missing)).isInstanceOf(IllegalStateException.class);
+        assertThat(missing.getUpdatedAt()).isEqualTo(FIXED_NOW.minusDays(1));
+    }
+
+    @Test
+    void 동시_생성과_겹치면_새_토큰으로_다시_시도하고_한도에서_멈춘다() {
+        TenantContext.set(ORG);
+        TransactionCanceledException conflict = canceled("TransactionConflict");
+        when(dynamo.transactWriteItems(any(TransactWriteItemsRequest.class))).thenThrow(conflict);
+
+        assertThatThrownBy(() -> adapter.save(template("충돌", ORG))).isSameAs(conflict);
+
+        ArgumentCaptor<TransactWriteItemsRequest> captor = ArgumentCaptor.forClass(TransactWriteItemsRequest.class);
+        verify(dynamo, org.mockito.Mockito.times(DynamoJournalTemplateRepositoryAdapter.MAX_CREATE_ATTEMPTS))
+                .transactWriteItems(captor.capture());
+        assertThat(captor.getAllValues()).extracting(TransactWriteItemsRequest::clientRequestToken)
+                .doesNotHaveDuplicates();
+    }
+
+    @Test
+    void 용량_초과나_검증_실패로_취소된_생성은_중복으로_바꾸지_않는다() {
+        TenantContext.set(ORG);
+        for (String code : List.of("ThrottlingError", "ValidationError", "ItemCollectionSizeLimitExceeded")) {
+            TransactionCanceledException canceled = canceled(code);
+            when(dynamo.transactWriteItems(any(TransactWriteItemsRequest.class))).thenThrow(canceled);
+
+            assertThatThrownBy(() -> adapter.save(template("한도", ORG))).isSameAs(canceled);
+        }
     }
 
     @Test
@@ -191,6 +236,12 @@ class DynamoJournalTemplateRepositoryAdapterTest {
 
         assertThatThrownBy(() -> adapter.findByPublicId(foreign.getPublicId()))
                 .isInstanceOf(IllegalStateException.class);
+    }
+
+    private static TransactionCanceledException canceled(String code) {
+        return TransactionCanceledException.builder()
+                .cancellationReasons(CancellationReason.builder().code(code).build())
+                .build();
     }
 
     private static JournalTemplate template(String name, UUID organizationId) {
