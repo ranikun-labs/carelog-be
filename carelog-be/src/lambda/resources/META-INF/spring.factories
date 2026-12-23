@@ -1,0 +1,2 @@
+# Lambda 전용 EnvironmentPostProcessor(RPL-638). lambda source set 산출물에만 들어가며 bootJar에는 없다.
+org.springframework.boot.env.EnvironmentPostProcessor=carelog.carelog.lambda.ProtectedValueEnvironmentPostProcessor

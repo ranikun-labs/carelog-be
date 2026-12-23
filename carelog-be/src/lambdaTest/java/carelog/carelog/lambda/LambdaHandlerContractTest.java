@@ -9,6 +9,7 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.testcontainers.containers.PostgreSQLContainer;
 
 import java.io.ByteArrayInputStream;
@@ -45,7 +46,8 @@ class LambdaHandlerContractTest {
         System.setProperty("SPRING_DATASOURCE_URL", POSTGRES.getJdbcUrl());
         System.setProperty("SPRING_DATASOURCE_USERNAME", POSTGRES.getUsername());
         System.setProperty("SPRING_DATASOURCE_PASSWORD", POSTGRES.getPassword());
-        System.setProperty("CARELOG_DB_SSLMODE", "disable");
+        // 운영 프로필의 sslmode는 verify-full로 고정이다. 이 시험 DB 컨테이너는 TLS가 없으므로 시험 전용 시스템 속성으로만 끈다.
+        System.setProperty("spring.datasource.hikari.data-source-properties.sslmode", "disable");
         System.setProperty("REDIS_HOST", "localhost");
         System.setProperty("REDIS_PORT", "6379");
         System.setProperty("VALKEY_TLS_ENABLED", "false");
@@ -84,12 +86,14 @@ class LambdaHandlerContractTest {
         wrongSecret.put("X-Gateway-Secret", "wrong");
         JsonNode forbidden = invoke(event("GET", "/api/v1/users/customers", headers(wrongSecret), null, "198.51.100.2"));
         assertThat(forbidden.get("statusCode").asInt()).isEqualTo(403);
+        assertRequestContextCleared();
 
         Map<String, String> noUser = new LinkedHashMap<>();
         noUser.put("X-Gateway-Secret", GATEWAY_SECRET);
         noUser.put("X-Role", "MANAGER");
         JsonNode unauthorized = invoke(event("GET", "/api/v1/users/customers", headers(noUser), null, "198.51.100.2"));
         assertThat(unauthorized.get("statusCode").asInt()).isEqualTo(401);
+        assertRequestContextCleared();
     }
 
     @Test
@@ -130,22 +134,31 @@ class LambdaHandlerContractTest {
             JsonNode response = invoke(event("GET", path, managerHeaders(UUID.randomUUID(), UUID.randomUUID()), null, "203.0.113.9"));
             assertThat(response.get("statusCode").asInt()).as(path).isEqualTo(404);
         }
-        // 내부 경로 우회 형태: 접두사 두 번, 인코딩, 대소문자, 세미콜론, 중복 슬래시, dot 세그먼트, 잘못된 인코딩.
-        String[] bypass = {
-                "/api/v1/api/v1/internal/identity/claims/1",
-                "/api/v1//internal/identity/claims/1",
-                "/api/v1/%2e%2e/internal/identity/claims/1",
-                "/api/v1/%2Finternal/identity/claims/1",
-                "/api/v1/%69nternal/identity/claims/1",
-                "/api/v1/INTERNAL/identity/claims/1",
-                "/api/v1/internal;jsessionid=1/identity/claims/1",
-                "/api/v1/users/customers/../../internal/identity/claims/1",
-                "/api/v1/%zz/internal/identity/claims/1",
-        };
-        for (String path : bypass) {
-            JsonNode response = invoke(event("GET", path, managerHeaders(UUID.randomUUID(), UUID.randomUUID()), null, "203.0.113.9"));
-            assertThat(response.get("statusCode").asInt()).as(path).isIn(400, 403, 502);
+        // 내부 경로 우회 형태와 기대 상태. 닫힘의 위치가 다르다:
+        //  - 400: 컨테이너가 잘못된 인코딩(%2e%2e 정규화 실패)을 가드 전에 거절한다.
+        //  - 502: 컨테이너가 잘못된 퍼센트 인코딩(%zz)을 응답 변환 단계에서 실패시킨다.
+        //  - 403: 가드(LambdaInternalPathGuard)가 내부 경로로 판정해 막는다.
+        Map<String, Integer> bypass = new LinkedHashMap<>();
+        bypass.put("/api/v1/api/v1/internal/identity/claims/1", 403);
+        bypass.put("/api/v1//internal/identity/claims/1", 403);
+        bypass.put("/api/v1/%2e%2e/internal/identity/claims/1", 400);
+        bypass.put("/api/v1/%2Finternal/identity/claims/1", 403);
+        bypass.put("/api/v1/%69nternal/identity/claims/1", 403);
+        bypass.put("/api/v1/INTERNAL/identity/claims/1", 403);
+        bypass.put("/api/v1/internal;jsessionid=1/identity/claims/1", 403);
+        bypass.put("/api/v1/users/customers/../../internal/identity/claims/1", 403);
+        bypass.put("/api/v1/%zz/internal/identity/claims/1", 502);
+        for (Map.Entry<String, Integer> entry : bypass.entrySet()) {
+            JsonNode response = invoke(event("GET", entry.getKey(), managerHeaders(UUID.randomUUID(), UUID.randomUUID()), null, "203.0.113.9"));
+            assertThat(response.get("statusCode").asInt()).as(entry.getKey()).isEqualTo(entry.getValue());
+            assertRequestContextCleared();
         }
+    }
+
+    /** 거절·오류 응답 뒤에도 같은 스레드에 요청 문맥이 남지 않아야 한다(다음 요청의 권한·테넌트 누수 방지). */
+    static void assertRequestContextCleared() {
+        assertThat(TenantContext.get()).as("TenantContext").isNull();
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).as("SecurityContext").isNull();
     }
 
     // --- 이벤트 조립 도우미: API Gateway REST(v1) 프록시 이벤트 모양을 그대로 만든다 ---

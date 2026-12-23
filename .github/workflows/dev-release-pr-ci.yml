@@ -6,6 +6,11 @@ on:
     paths:
       - .github/workflows/dev-release.yml
       - .github/workflows/dev-release-pr-ci.yml
+      # Lambda 시험·zip 빌드 입력(RPL-638). 이 경로가 바뀌면 같은 PR CI가 다시 돈다.
+      - carelog-be/src/lambda/**
+      - carelog-be/src/lambdaTest/**
+      - carelog-be/build.gradle
+      - docker/rds-ca/**
 
 permissions:
   contents: read

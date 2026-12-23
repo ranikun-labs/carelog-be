@@ -25,7 +25,6 @@ class LambdaPlaceholderStartupTest {
                 "SPRING_DATASOURCE_URL", "jdbc:postgresql://127.0.0.1:1/placeholder",
                 "SPRING_DATASOURCE_USERNAME", "placeholder",
                 "SPRING_DATASOURCE_PASSWORD", "placeholder",
-                "CARELOG_DB_SSLMODE", "disable",
                 "REDIS_HOST", "localhost",
                 "REDIS_PORT", "6379",
                 "VALKEY_TLS_ENABLED", "false",
