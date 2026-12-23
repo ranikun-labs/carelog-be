@@ -19,7 +19,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** 쓰기 요청은 저장소에 실제로 반영하고 응답만 버린다. "저장됨 + 응답 유실"을 SDK 재시도까지 포함해 재현한다. */
-final class ResponseLosingHttpClient implements SdkHttpClient {
+public final class ResponseLosingHttpClient implements SdkHttpClient {
 
     private static final Pattern TOKEN = Pattern.compile("\"ClientRequestToken\":\"([^\"]+)\"");
 
@@ -28,9 +28,9 @@ final class ResponseLosingHttpClient implements SdkHttpClient {
     private final AtomicInteger responsesToLose = new AtomicInteger();
 
     /** 전송된 쓰기 요청마다의 요청 토큰(없으면 빈 문자열). SDK 재시도도 한 건으로 센다. */
-    final List<String> writeTokens = new CopyOnWriteArrayList<>();
+    public final List<String> writeTokens = new CopyOnWriteArrayList<>();
 
-    void loseNextWriteResponses(int count) {
+    public void loseNextWriteResponses(int count) {
         writeTokens.clear();
         responsesToLose.set(count);
     }

@@ -16,7 +16,8 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
  * <p>고객이 있는지 확인하는 조건을 관계 저장과 한 트랜잭션에 넣으므로, 관계는 고객과 같은 표를 쓴다.
  * 표 설정은 {@code carelog.customer.dynamodb.*}를 그대로 읽는다. {@link DynamoStoreGroup}의 저장소와 함께 켜야 시작한다.
  *
- * <p>일지는 아직 PostgreSQL의 관계 행을 참조한다. 일지 저장소를 옮기기 전에는 이 설정에서 일지를 쓸 수 없다.
+ * <p>PostgreSQL 일지 저장소는 PostgreSQL의 관계 행을 참조한다. 일지 저장소({@code carelog.journal.store})도
+ * DynamoDB로 켜야 이 설정에서 일지를 쓸 수 있다.
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "carelog.relation", name = "store", havingValue = "dynamodb")

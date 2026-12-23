@@ -7,9 +7,12 @@ import carelog.carelog.journal.domain.RelationJournal;
 import carelog.carelog.journal.domain.RelationJournalRepository;
 import carelog.carelog.relation.domain.Relation;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 
+import java.math.BigInteger;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -201,6 +204,113 @@ public abstract class RelationJournalRepositoryContractTest {
         assertThat(inOrganization(org, () -> repository().findPreviousRevision(v3))).get()
                 .extracting(RelationJournal::getPublicId, RelationJournal::getPreviousPublicId)
                 .containsExactly(v2.getPublicId(), v1.getPublicId());
+    }
+
+    @Test
+    void 자유_형식_값은_저장하고_읽어도_같다() {
+        UUID org = UUID.randomUUID();
+        Relation relation = newRelation(org);
+        Map<String, Object> value = new HashMap<>();
+        value.put("큰 정수", new BigInteger("123456789012345678901234567890"));
+        value.put("정수", 42);
+        value.put("소수", 0.1);
+        value.put("없음", null);
+        value.put("빈 객체", Map.of());
+        value.put("빈 목록", List.of());
+        value.put("중첩", Map.of("목록", List.of(1, "둘", Map.of("참", true))));
+        value.put("글자", "한글 \uD83D\uDE00 \"따옴표\" \\u0000 역슬래시\n줄바꿈");
+
+        RelationJournal saved = inOrganization(org, () -> {
+            RelationJournal journal = RelationJournal.create(
+                    relation, null, "제목 \uD83D\uDE00", LocalDate.of(1, 1, 1), value, Map.of());
+            journal.assignOrganization(org);
+            return repository().save(journal);
+        });
+
+        assertThat(find(org, saved.getPublicId(), relation, JournalStatus.ACTIVE)).get().satisfies(found -> {
+            assertThat(found.getTitle()).isEqualTo("제목 \uD83D\uDE00");
+            assertThat(found.getVisitDate()).isEqualTo(LocalDate.of(1, 1, 1));
+            assertThat(found.getCaseData()).isEqualTo(value);
+            assertThat(found.getPrivateData()).isEqualTo(Map.of());
+        });
+    }
+
+    @Test
+    void 개인정보가_없으면_없는_채로_읽히고_제목은_255자까지_저장된다() {
+        UUID org = UUID.randomUUID();
+        Relation relation = newRelation(org);
+        String title = "\uD83D\uDE00".repeat(255);
+
+        RelationJournal saved = trySave(relation, org, title, LocalDate.of(2026, 12, 1), Map.of(), null);
+
+        assertThat(find(org, saved.getPublicId(), relation, JournalStatus.ACTIVE)).get().satisfies(found -> {
+            assertThat(found.getTitle()).isEqualTo(title);
+            assertThat(found.getCaseData()).isEmpty();
+            assertThat(found.getPrivateData()).isNull();
+        });
+    }
+
+    @Test
+    void 필수_값이_없거나_저장할_수_없는_값이면_아무것도_저장하지_않는다() {
+        UUID org = UUID.randomUUID();
+        Relation relation = newRelation(org);
+        LocalDate visit = LocalDate.of(2026, 12, 1);
+        RelationJournal v1 = saveJournal(relation, org, "v1");
+
+        for (Supplier<RelationJournal> invalid : List.<Supplier<RelationJournal>>of(
+                () -> trySave(relation, org, null, visit, Map.of(), null),
+                () -> trySave(relation, org, "a".repeat(256), visit, Map.of(), null),
+                () -> trySave(relation, org, "제목", null, Map.of(), null),
+                () -> trySave(relation, org, "제목", visit, null, null),
+                () -> replace(org, v1.getPublicId(), relation, null).orElseThrow())) {
+            assertThatThrownBy(invalid::get).isInstanceOf(DataIntegrityViolationException.class);
+        }
+        // NUL 문자의 예외 종류는 저장소마다 다를 수 있다. 저장되지 않는 것만 약속한다.
+        for (Supplier<RelationJournal> invalid : List.<Supplier<RelationJournal>>of(
+                () -> trySave(relation, org, "제\0목", visit, Map.of(), null),
+                () -> trySave(relation, org, "제목", visit, Map.of("a", "\0"), null),
+                () -> trySave(relation, org, "제목", visit, Map.of("\0", "a"), null),
+                () -> trySave(relation, org, "제목", visit, Map.of(), Map.of("a", List.of("\\\0"))))) {
+            assertThatThrownBy(invalid::get).isInstanceOf(RuntimeException.class);
+        }
+
+        assertThat(list(org, relation, JournalStatus.ACTIVE))
+                .extracting(RelationJournal::getPublicId).containsExactly(v1.getPublicId());
+        assertThat(list(org, relation, JournalStatus.SUPERSEDED)).isEmpty();
+    }
+
+    private RelationJournal trySave(Relation relation, UUID org, String title, LocalDate visitDate,
+                                    Map<String, Object> caseData, Map<String, Object> privateData) {
+        return inOrganization(org, () -> {
+            RelationJournal journal = RelationJournal.create(relation, null, title, visitDate, caseData, privateData);
+            journal.assignOrganization(org);
+            return repository().save(journal);
+        });
+    }
+
+    @Test
+    void 같은_관계에_일지를_동시에_써도_모두_저장된다() throws Exception {
+        UUID org = UUID.randomUUID();
+        Relation relation = newRelation(org);
+        ExecutorService pool = Executors.newFixedThreadPool(10);
+        try {
+            CountDownLatch go = new CountDownLatch(1);
+            List<Future<RelationJournal>> saved = new ArrayList<>();
+            for (int i = 0; i < 10; i++) {
+                String title = "일지-" + i;
+                saved.add(pool.submit(() -> {
+                    go.await();
+                    return saveJournal(relation, org, title);
+                }));
+            }
+            go.countDown();
+            for (Future<RelationJournal> each : saved) {
+                each.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(list(org, relation, JournalStatus.ACTIVE)).hasSize(10);
     }
 
     @Test

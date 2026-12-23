@@ -8,6 +8,7 @@ import carelog.carelog.journal.domain.RelationJournalRepository;
 import carelog.carelog.journal.infra.RelationJournalJpaRepository.PublicIdOnly;
 import carelog.carelog.relation.domain.Relation;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,11 +21,12 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 /**
- * JPA 기반 RelationJournalRepository 구현.
+ * JPA 기반 RelationJournalRepository 구현. {@code carelog.journal.store}가 없거나 {@code jpa}일 때 쓴다.
  * 조직 필터(organizationFilter)는 서비스 트랜잭션의 Hibernate Session에 걸리므로
  * 이 어댑터가 같은 EntityManager로 호출하는 한 그대로 적용된다(TenantAspect는 app.*ServiceImpl 기준).
  */
 @Repository
+@ConditionalOnProperty(prefix = "carelog.journal", name = "store", havingValue = "jpa", matchIfMissing = true)
 @RequiredArgsConstructor
 class JpaRelationJournalRepositoryAdapter implements RelationJournalRepository {
 

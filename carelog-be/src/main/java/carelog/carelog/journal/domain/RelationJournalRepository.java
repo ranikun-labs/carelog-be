@@ -26,7 +26,11 @@ public interface RelationJournalRepository {
     /** 관계에 실제로 속한 일지만 찾는다. 다른 관계의 일지면 빈 결과다(RPL-570). */
     Optional<RelationJournal> findByPublicIdAndRelationAndStatus(UUID publicId, Relation relation, JournalStatus status);
 
-    /** 바로 이전 개정본. 최초 일지이거나 이전 개정본이 없으면 빈 결과다. */
+    /**
+     * 바로 이전 개정본. 최초 일지면 빈 결과다.
+     * 이전 개정본이 적혀 있는데 저장소에서 찾지 못하면, 이력이 거기서 끝난 것처럼 보이지 않게 실패한다.
+     * 예외: PostgreSQL 저장소는 기존 동작대로 빈 결과를 돌려준다.
+     */
     Optional<RelationJournal> findPreviousRevision(RelationJournal journal);
 
     /**
