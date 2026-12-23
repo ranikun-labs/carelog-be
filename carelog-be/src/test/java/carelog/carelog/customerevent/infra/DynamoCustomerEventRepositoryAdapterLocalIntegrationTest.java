@@ -5,9 +5,9 @@ import carelog.carelog.common.idempotency.IdempotencyFingerprint;
 import carelog.carelog.common.idempotency.IdempotencyOperation;
 import carelog.carelog.common.idempotency.IdempotencyScope;
 import carelog.carelog.customerevent.domain.CustomerEvent;
+import carelog.carelog.customer.domain.CustomerRepository;
 import carelog.carelog.customerevent.domain.CustomerEventRepository;
 import carelog.carelog.user.domain.User;
-import carelog.carelog.user.domain.UserRepository;
 import carelog.carelog.user.domain.UserRole;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -31,8 +31,8 @@ class DynamoCustomerEventRepositoryAdapterLocalIntegrationTest extends CustomerE
 
     private static LocalCustomerEventTable table;
 
-    // 고객은 아직 PostgreSQL에 있으므로 고객 조회만 대역으로 둔다.
-    private final UserRepository userRepository = mock(UserRepository.class);
+    // 이 시험은 일정 저장소만 본다. 고객 조회는 포트 대역으로 둔다.
+    private final CustomerRepository customerRepository = mock(CustomerRepository.class);
 
     @BeforeAll
     static void start() {
@@ -47,22 +47,22 @@ class DynamoCustomerEventRepositoryAdapterLocalIntegrationTest extends CustomerE
     @Override
     protected CustomerEventRepository repository() {
         return new DynamoCustomerEventRepositoryAdapter(
-                table.client, table.name, Clock.systemUTC(), new AuditorAwareImpl(), userRepository);
+                table.client, table.name, Clock.systemUTC(), new AuditorAwareImpl(), customerRepository);
     }
 
     @Override
     protected User newCustomer(UUID organizationId) {
         User customer = User.builder().name("고객").role(UserRole.CUSTOMER).build();
         customer.assignOrganization(organizationId);
-        when(userRepository.findByOrganizationIdAndRoleAndPublicId(
-                organizationId, UserRole.CUSTOMER, customer.getPublicId())).thenReturn(Optional.of(customer));
+        when(customerRepository.findByOrganizationIdAndPublicId(
+                organizationId, customer.getPublicId())).thenReturn(Optional.of(customer));
         return customer;
     }
 
     @Override
     protected void deleteCustomer(User customer) {
-        when(userRepository.findByOrganizationIdAndRoleAndPublicId(
-                customer.getOrganizationId(), UserRole.CUSTOMER, customer.getPublicId())).thenReturn(Optional.empty());
+        when(customerRepository.findByOrganizationIdAndPublicId(
+                customer.getOrganizationId(), customer.getPublicId())).thenReturn(Optional.empty());
     }
 
     // DynamoDB 어댑터는 호출 하나가 곧 확정 단위다.
