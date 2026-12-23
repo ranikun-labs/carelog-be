@@ -127,6 +127,7 @@ jobs:
               "carelog.carelog.auth.app.adapter.LegacyTokenSessionAdapterTest",
               "carelog.carelog.auth.app.AuthServiceImplCharacterizationTest",
               "carelog.carelog.auth.NoDefaultLoginUserIntegrationTest",
+              "carelog.carelog.auth.AuthBoundaryArchitectureTest",
               "carelog.carelog.auth.integration.OAuthExistingAccountAuthenticationIntegrationTest",
               "carelog.carelog.migration.RefreshTokenExpandMigrationTest",
               # RPL-566: 진료 기록 템플릿 저장소 포트 계약·어댑터 통합·경계 규칙의 실행 증거(0건·skipped는 실패)
