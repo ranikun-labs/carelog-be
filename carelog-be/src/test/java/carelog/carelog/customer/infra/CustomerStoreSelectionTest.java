@@ -28,6 +28,7 @@ class CustomerStoreSelectionTest {
             "carelog.customer-event.store=dynamodb",
             "carelog.relation.store=dynamodb",
             "carelog.organization.store=dynamodb",
+            "carelog.organization-key.store=dynamodb",
             "carelog.customer.dynamodb.table-name=carelog-customer-test",
             "carelog.customer.dynamodb.region=ap-northeast-2",
             "carelog.customer.dynamodb.endpoint=http://localhost:8000"
@@ -96,18 +97,18 @@ class CustomerStoreSelectionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"customer-event", "relation", "organization"})
+    @ValueSource(strings = {"customer-event", "relation", "organization", "organization-key"})
     void 함께_켜야_하는_저장소_설정이_아예_없어도_이유를_알리며_실패한다(String store) {
         String[] withoutStore = Arrays.stream(DYNAMO_SETTINGS)
                 .filter(setting -> !setting.startsWith("carelog." + store + ".store")).toArray(String[]::new);
 
         runner.withPropertyValues(withoutStore).withPropertyValues("spring.profiles.active=test")
                 .run(context -> assertThat(context).getFailure().rootCause()
-                        .hasMessageContaining("저장소도 DynamoDB여야 한다"));
+                        .hasMessageContaining("함께 켜야 한다"));
     }
 
     @Test
-    void 조직_키_보관이_꺼져_있으면_시작에서_실패한다() {
+    void 조직_키를_꺼낼_수_없으면_시작에서_실패한다() {
         withoutKeys.withPropertyValues(DYNAMO_SETTINGS).withPropertyValues("spring.profiles.active=test")
                 .run(context -> assertThat(context).hasFailed());
     }

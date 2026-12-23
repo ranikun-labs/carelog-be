@@ -22,6 +22,9 @@ class RelationStoreSelectionTest {
     private static final String[] DYNAMO_SETTINGS = {
             "carelog.relation.store=dynamodb",
             "carelog.customer.store=dynamodb",
+            "carelog.organization-key.store=dynamodb",
+            "carelog.organization.store=dynamodb",
+            "carelog.customer-event.store=dynamodb",
             "carelog.customer.dynamodb.table-name=carelog-customer-test",
             "carelog.customer.dynamodb.region=ap-northeast-2",
             "carelog.customer.dynamodb.endpoint=http://localhost:8000"
@@ -77,6 +80,7 @@ class RelationStoreSelectionTest {
     @ValueSource(strings = {
             "carelog.relation.store=dynamo",
             "carelog.customer.store=jpa",
+            "carelog.organization.store=jpa",
             "carelog.customer.dynamodb.endpoint= ",
             "carelog.customer.dynamodb.table-name= "})
     void 설정이_맞지_않으면_시작에서_실패한다(String override) {
