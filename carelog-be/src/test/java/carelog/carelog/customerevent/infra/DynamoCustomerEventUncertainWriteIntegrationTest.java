@@ -2,6 +2,7 @@ package carelog.carelog.customerevent.infra;
 
 import carelog.carelog.common.crypto.InMemoryOrganizationKeys;
 import carelog.carelog.common.config.audit.AuditorAwareImpl;
+import carelog.carelog.common.dynamodb.ResponseLosingHttpClient;
 import carelog.carelog.common.idempotency.IdempotencyFingerprint;
 import carelog.carelog.common.idempotency.IdempotencyKeyReusedException;
 import carelog.carelog.common.idempotency.IdempotencyOperation;

@@ -57,9 +57,17 @@ public class RelationJournal extends TenantBaseEntity {
     @Column(name = "previous_id")
     private Long previousId;
 
-    /** 이전 버전의 공개 ID. 열이 없어 저장소 어댑터가 읽을 때 채운다. 이전 버전이 없으면 null이다. */
+    /**
+     * 이전 버전의 공개 ID. 열이 없어 저장소 어댑터가 읽을 때 채운다. 최초 일지면 null이다.
+     * PostgreSQL 저장소에서는 이전 버전의 행을 찾지 못한 때도 null이다. 이때 {@link #previousId}는 남아 있다.
+     */
     @Transient
     private UUID previousPublicId;
+
+    /** 저장된 값으로 되살린 일지인지. 이미 저장된 일지이므로 새로 저장하면 안 된다. */
+    @Transient
+    @Getter(AccessLevel.NONE)
+    private boolean restored;
 
     private RelationJournal(
             Relation relation, JournalTemplate template,
@@ -117,7 +125,16 @@ public class RelationJournal extends TenantBaseEntity {
         journal.previousPublicId = previousPublicId;
         journal.assignOrganization(organizationId);
         journal.recordAudit(createdAt, updatedAt, createdBy, updatedBy);
+        journal.restored = true;
         return journal;
+    }
+
+    /** 새로 저장해도 되는 일지인지 확인한다. JPA는 저장 직전에 스스로 부르고, 다른 저장소 어댑터는 직접 부른다. */
+    @PrePersist
+    public void requireNew() {
+        if (restored) {
+            throw new IllegalStateException("저장된 값으로 되살린 일지는 새로 저장할 수 없다");
+        }
     }
 
     /** JPA 감사 리스너가 없는 저장소 어댑터가 감사 값을 기록할 때 쓴다. */

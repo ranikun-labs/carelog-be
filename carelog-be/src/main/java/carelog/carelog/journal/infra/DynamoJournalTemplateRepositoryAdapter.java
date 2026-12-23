@@ -82,6 +82,7 @@ class DynamoJournalTemplateRepositoryAdapter implements JournalTemplateRepositor
         if (!organizationId.equals(template.getOrganizationId())) {
             throw new IllegalArgumentException("현재 조직과 다른 조직의 템플릿은 저장할 수 없다");
         }
+        template.requireNotReference();
 
         boolean isNew = template.getCreatedAt() == null;
         OffsetDateTime now = OffsetDateTime.now(clock);

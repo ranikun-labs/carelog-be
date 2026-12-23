@@ -13,11 +13,12 @@ import java.util.function.UnaryOperator;
  * 일지는 지우지 않으므로 삭제 메서드가 없다.
  * publicId·관계로 찾는 조회와 교체는 현재 조직의 일지만 대상으로 한다.
  * 이전 개정본은 그렇게 조회한 일지에서만 이어서 찾는다.
- * 돌려주는 일지에는 이전 개정본의 공개 ID({@link RelationJournal#getPreviousPublicId})가 채워져 있다.
+ * 돌려주는 일지에는 이전 개정본의 공개 ID({@link RelationJournal#getPreviousPublicId})가 채워져 있다. 최초 일지면 비어 있다.
+ * 예외: PostgreSQL 저장소는 이전 개정본의 행을 찾지 못하면 공개 ID를 비워 둔다.
  */
 public interface RelationJournalRepository {
 
-    /** 새 일지를 저장한다. 기존 일지의 수정은 {@link #replaceActiveRevision}만 쓴다. */
+    /** 새 일지를 저장한다. 되살린 일지는 거부한다. 기존 일지의 수정은 {@link #replaceActiveRevision}만 쓴다. */
     RelationJournal save(RelationJournal journal);
 
     /** 관계에 속한 해당 상태의 일지 전부. 순서는 보장하지 않는다. */

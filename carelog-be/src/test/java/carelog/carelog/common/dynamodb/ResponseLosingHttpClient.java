@@ -1,4 +1,4 @@
-package carelog.carelog.customerevent.infra;
+package carelog.carelog.common.dynamodb;
 
 import software.amazon.awssdk.http.AbortableInputStream;
 import software.amazon.awssdk.http.ExecutableHttpRequest;

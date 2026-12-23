@@ -314,6 +314,26 @@ public abstract class RelationJournalRepositoryContractTest {
     }
 
     @Test
+    void 되살린_일지는_새_일지로도_개정본으로도_저장할_수_없다() {
+        UUID org = UUID.randomUUID();
+        Relation relation = newRelation(org);
+        RelationJournal v1 = saveJournal(relation, org, "v1");
+        Supplier<RelationJournal> restored = () -> RelationJournal.restore(UUID.randomUUID(), org, relation, null,
+                "되살린 일지", v1.getVisitDate(), Map.of(), null, JournalStatus.ACTIVE, v1.getPublicId(),
+                v1.getCreatedAt(), v1.getUpdatedAt(), "작성자", "수정자");
+
+        assertThatThrownBy(() -> inOrganization(org, () -> repository().save(restored.get())))
+                .hasStackTraceContaining("되살린 일지는 새로 저장할 수 없다");
+        assertThatThrownBy(() -> inOrganization(org, () -> repository().replaceActiveRevision(
+                v1.getPublicId(), relation, existing -> restored.get())))
+                .hasStackTraceContaining("되살린 일지는 새로 저장할 수 없다");
+
+        assertThat(list(org, relation, JournalStatus.ACTIVE))
+                .extracting(RelationJournal::getPublicId).containsExactly(v1.getPublicId());
+        assertThat(list(org, relation, JournalStatus.SUPERSEDED)).isEmpty();
+    }
+
+    @Test
     void 이미_대체된_일지를_교체하면_충돌로_거부되고_개정본을_만들지_않는다() {
         UUID org = UUID.randomUUID();
         Relation relation = newRelation(org);
