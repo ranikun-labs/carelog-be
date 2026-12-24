@@ -49,10 +49,14 @@ class LambdaHandlerContractTest {
     private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
             .withCopyFileToContainer(MountableFile.forHostPath(TLS.serverCert(), 0644), "/etc/carelog-test/server.crt")
             .withCopyFileToContainer(MountableFile.forHostPath(TLS.serverKey(), 0600), "/etc/carelog-test/server.key")
-            .withCommand("postgres",
-                    "-c", "ssl=on",
-                    "-c", "ssl_cert_file=/etc/carelog-test/server.crt",
-                    "-c", "ssl_key_file=/etc/carelog-test/server.key");
+            // 복사된 파일은 root 소유다. 서버 프로세스는 postgres 사용자로 뜨므로, postgres 소유 사본을 만든 뒤 공식 진입점으로 넘긴다.
+            .withCommand("sh", "-c",
+                    "install -d -o postgres -g postgres -m 700 /var/lib/carelog-test"
+                            + " && install -o postgres -g postgres -m 600 /etc/carelog-test/server.key /var/lib/carelog-test/server.key"
+                            + " && install -o postgres -g postgres -m 644 /etc/carelog-test/server.crt /var/lib/carelog-test/server.crt"
+                            + " && exec /usr/local/bin/docker-entrypoint.sh postgres -c ssl=on"
+                            + " -c ssl_cert_file=/var/lib/carelog-test/server.crt"
+                            + " -c ssl_key_file=/var/lib/carelog-test/server.key");
 
     private static TestTlsFixture createTls() {
         try {
