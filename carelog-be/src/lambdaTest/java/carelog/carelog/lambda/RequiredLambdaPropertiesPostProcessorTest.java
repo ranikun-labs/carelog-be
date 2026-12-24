@@ -156,4 +156,28 @@ class RequiredLambdaPropertiesPostProcessorTest {
                 .hasMessageContaining("spring.datasource.url")
                 .hasMessageNotContaining("${X}");
     }
+
+    @Test
+    void escapedPlaceholderInUrlIsRejectedAfterSpringUnescapesIt() {
+        MockEnvironment env = new MockEnvironment();
+        first(env, ProtectedValueEnvironmentPostProcessor.SOURCE_NAME, Map.of(
+                "gateway.internal-secret", SECRET_VALUE,
+                "jwt.secret-key", SECRET_VALUE,
+                "spring.datasource.password", SECRET_VALUE));
+        // 이스케이프된 형태: 읽을 때 \ 가 사라져 ${X}가 된다.
+        first(env, "lambdaTestUrl", Map.of("spring.datasource.url", BASE_URL + "?x=\\${X}"));
+        assertThatThrownBy(() -> RequiredLambdaPropertiesPostProcessor.check(env))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("spring.datasource.url")
+                .hasMessageNotContaining("${X}");
+    }
+
+    @Test
+    void flywayEnabledTrueFromAnySourceIsRejectedEvenAloneWithoutUrl() {
+        MockEnvironment env = complete();
+        first(env, "lambdaTestFlywayOn", Map.of("spring.flyway.enabled", "true"));
+        assertThatThrownBy(() -> RequiredLambdaPropertiesPostProcessor.check(env))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("spring.flyway.enabled");
+    }
 }

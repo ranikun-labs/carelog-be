@@ -1,6 +1,8 @@
 package carelog.carelog.lambda;
 
 import com.zaxxer.hikari.HikariDataSource;
+import javax.sql.DataSource;
+import java.sql.SQLException;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -28,12 +30,34 @@ public class LambdaRuntimeConfiguration {
         return new BeanPostProcessor() {
             @Override
             public Object postProcessAfterInitialization(Object bean, String beanName) throws BeansException {
-                if (bean instanceof HikariDataSource hikari) {
-                    DatasourceGuard.verifyBuilt(hikari.getJdbcUrl(), hikari.getDataSourceProperties());
+                if (!(bean instanceof DataSource dataSource)) {
+                    return bean;
                 }
+                HikariDataSource hikari = hikariOf(dataSource);
+                if (hikari == null) {
+                    // Hikari가 아니면 연결 속성을 검사할 방법이 없다. 연결 종류가 바뀐 것으로 보고 멈춘다.
+                    throw new IllegalStateException("Lambda DataSource는 HikariDataSource여야 한다: 빈 " + beanName);
+                }
+                DatasourceGuard.verifyBuilt(hikari.getJdbcUrl(), hikari.getDataSourceProperties());
                 return bean;
             }
         };
+    }
+
+    /** 원본 HikariDataSource를 찾는다. 감싼 프록시는 unwrap으로 풀고, 찾지 못하면 null. */
+    static HikariDataSource hikariOf(DataSource dataSource) {
+        if (dataSource instanceof HikariDataSource hikari) {
+            return hikari;
+        }
+        try {
+            if (dataSource.isWrapperFor(HikariDataSource.class)) {
+                return dataSource.unwrap(HikariDataSource.class);
+            }
+        } catch (SQLException e) {
+            // SQL 예외 메시지에는 연결 정보가 섞일 수 있어 종류만 남긴다.
+            throw new IllegalStateException("DataSource 확인 실패: " + e.getClass().getSimpleName());
+        }
+        return null;
     }
 
     @Bean

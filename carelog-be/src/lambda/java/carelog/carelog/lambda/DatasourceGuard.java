@@ -39,6 +39,10 @@ final class DatasourceGuard {
         if (url == null || !url.startsWith(PREFIX)) {
             throw fail("PostgreSQL JDBC 주소 형식이 아니다");
         }
+        // 치환 문자가 남아 있으면 Spring이 나중에 다시 풀어 다른 주소가 된다. 이스케이프된 형태도 같이 거절한다.
+        if (url.indexOf('$') >= 0 || url.indexOf('{') >= 0 || url.indexOf('}') >= 0 || url.indexOf('\\') >= 0) {
+            throw fail("주소에 치환 문자를 쓸 수 없다");
+        }
         String rest = url.substring(PREFIX.length());
         int question = rest.indexOf('?');
         String authority = question < 0 ? rest : rest.substring(0, question);
