@@ -24,10 +24,8 @@ spring:
       idle-timeout: 60000
       connection-timeout: 5000
       validation-timeout: 3000
-      data-source-properties:
-        # TLS 검증은 고정이다(환경 변수로 끄지 못한다). 인증서 검증 없는 연결은 Lambda 프로필에서 허용하지 않는다.
-        sslmode: verify-full
-        sslrootcert: ${CARELOG_RDS_CA_PATH:/var/task/rds-ca.pem}
+      # TLS(sslmode=verify-full, sslrootcert=/var/task/rds-ca.pem)는 여기서 설정하지 않는다.
+      # RequiredLambdaPropertiesPostProcessor가 주소에 확정해 넣고, 다른 값이 들어오면 기동을 멈춘다(RPL-638).
   jpa:
     properties:
       hibernate:

@@ -18,25 +18,43 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class LambdaPlaceholderStartupTest {
 
+    // 가짜 참조. 실제 계정·ARN이 아니다.
+    private static final String DB_REF = "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:placeholder/db-AbCdEf";
+    private static final String JWT_REF = "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:placeholder/jwt-AbCdEf";
+    private static final String GW_REF = "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:placeholder/gw-AbCdEf";
+
+    @org.junit.jupiter.api.AfterAll
+    static void resetFetcher() {
+        ProtectedValueEnvironmentPostProcessor.secretFetcherForTesting = null;
+    }
+
     @BeforeAll
     static void setLambdaEnvironment() {
         // 값은 모두 시험용 가짜다. 실제 Lambda는 같은 이름을 환경 변수로 주입한다.
         String[] pairs = {
                 "SPRING_DATASOURCE_URL", "jdbc:postgresql://127.0.0.1:1/placeholder",
                 "SPRING_DATASOURCE_USERNAME", "placeholder",
-                "SPRING_DATASOURCE_PASSWORD", "placeholder",
                 "REDIS_HOST", "localhost",
                 "REDIS_PORT", "6379",
                 "VALKEY_TLS_ENABLED", "false",
-                "JWT_SECRET_KEY", "lambda-placeholder-test-signing-key-at-least-32-bytes",
                 "JWT_ACCESS_TOKEN_VALIDITY", "3600000",
                 "JWT_REFRESH_TOKEN_VALIDITY", "86400000",
-                "GATEWAY_INTERNAL_SECRET", "lambda-placeholder-gateway-secret",
                 "CARELOG_CORS_ALLOWED_ORIGINS", "https://lambda-placeholder-test.invalid"
         };
         for (int i = 0; i < pairs.length; i += 2) {
             System.setProperty(pairs[i], pairs[i + 1]);
         }
+        // 필수 비밀 3개는 평문이 아니라 참조로만 받는다(RPL-638). 조회 경계는 시험용 가짜다.
+        System.setProperty("APP_PROTECTED_VALUE_REFS",
+                "{\"spring.datasource.password\":\"" + DB_REF + "\","
+                        + "\"jwt.secret-key\":\"" + JWT_REF + "\","
+                        + "\"gateway.internal-secret\":\"" + GW_REF + "\"}");
+        ProtectedValueEnvironmentPostProcessor.secretFetcherForTesting = (arn, timeout) -> switch (arn) {
+            case DB_REF -> "lambda-placeholder-db-password";
+            case JWT_REF -> "lambda-placeholder-test-signing-key-at-least-32-bytes";
+            case GW_REF -> "lambda-placeholder-gateway-secret";
+            default -> throw new IllegalStateException("unexpected test reference");
+        };
         // application.yml(validate)보다 우선해야 하므로 기본 속성이 아니라 시스템 속성으로 넣는다.
         System.setProperty("spring.jpa.hibernate.ddl-auto", "none");
         System.setProperty("spring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access", "false");

@@ -33,9 +33,20 @@ public class ProtectedValueEnvironmentPostProcessor implements EnvironmentPostPr
     /** 비밀 조회 전체 제한 시간. Secrets Manager와 SSM이 이 예산을 함께 쓴다. */
     static final Duration BUDGET = Duration.ofSeconds(5);
 
+    /**
+     * 시험 전용 조회 경계. 운영에서는 null이라 실제 Secrets Manager 클라이언트를 쓴다.
+     * 패키지 전용이며 환경 변수·설정으로는 바꿀 수 없다(RPL-638).
+     */
+    static volatile ProtectedValueLoader.SecretFetcher secretFetcherForTesting;
+
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
         if (!hasRefs(environment)) {
+            return;
+        }
+        ProtectedValueLoader.SecretFetcher testFetcher = secretFetcherForTesting;
+        if (testFetcher != null) {
+            applyRefs(environment, testFetcher);
             return;
         }
         // 재시도는 SDK 기본 정책을 그대로 쓴다. 호출 한 번의 상한(apiCallTimeout)은 로더가 요청마다 넘긴다.

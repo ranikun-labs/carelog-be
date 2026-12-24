@@ -6,20 +6,25 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.utility.MountableFile;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.DriverManager;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * API Gateway REST 프록시 이벤트로 {@link StreamLambdaHandler}를 직접 호출하는 계약 시험(RPL-638).
@@ -32,30 +37,87 @@ class LambdaHandlerContractTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String GATEWAY_SECRET = "lambda-test-gateway-secret";
     private static final String ALLOWED_ORIGIN = "https://lambda-contract-test.invalid";
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final String DB_REF = "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:contract/db-AbCdEf";
+    private static final String JWT_REF = "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:contract/jwt-AbCdEf";
+    private static final String GW_REF = "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:contract/gw-AbCdEf";
+    /** 시험용 CA와 서버 인증서(실행할 때 만든다). 개인키는 저장소에 없다. */
+    private static final TestTlsFixture TLS = createTls();
+    /**
+     * TLS를 켠 시험 DB. 서버 인증서는 시험 CA가 서명했고, 주소는 DatasourceGuard가 verify-full로 확정한다.
+     * 신뢰 CA 경로만 시험 seam으로 바꾼다. 평문 연결이나 TLS 끄기 설정은 쓰지 않는다.
+     */
+    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
+            .withCopyFileToContainer(MountableFile.forHostPath(TLS.serverCert(), 0644), "/etc/carelog-test/server.crt")
+            .withCopyFileToContainer(MountableFile.forHostPath(TLS.serverKey(), 0600), "/etc/carelog-test/server.key")
+            // 복사된 파일은 root 소유다. 서버 프로세스는 postgres 사용자로 뜨므로, postgres 소유 사본을 만든 뒤 공식 진입점으로 넘긴다.
+            .withCommand("sh", "-c",
+                    "install -d -o postgres -g postgres -m 700 /var/lib/carelog-test"
+                            + " && install -o postgres -g postgres -m 600 /etc/carelog-test/server.key /var/lib/carelog-test/server.key"
+                            + " && install -o postgres -g postgres -m 644 /etc/carelog-test/server.crt /var/lib/carelog-test/server.crt"
+                            + " && exec /usr/local/bin/docker-entrypoint.sh postgres -c ssl=on"
+                            + " -c ssl_cert_file=/var/lib/carelog-test/server.crt"
+                            + " -c ssl_key_file=/var/lib/carelog-test/server.key");
+
+    private static TestTlsFixture createTls() {
+        try {
+            return TestTlsFixture.create();
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("시험 TLS 자료를 만들지 못했다", e);
+        }
+    }
 
     @BeforeAll
     static void startPostgresAndConfigureLambdaEnvironment() {
         POSTGRES.start();
+        // 시험 CA만 신뢰한다. 운영 경로(/var/task/rds-ca.pem)는 바뀌지 않는다.
+        DatasourceGuard.trustAnchorPath = TLS.caFile().toString();
         Flyway.configure()
-                .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .dataSource(DatasourceGuard.canonicalUrl(POSTGRES.getJdbcUrl()), POSTGRES.getUsername(), POSTGRES.getPassword())
                 .locations("classpath:db/migration")
                 .load()
                 .migrate();
         // 환경 변수 대신 시스템 속성으로 넣는다(Spring placeholder는 둘 다 읽는다). StreamLambdaHandler 초기화 전에 설정한다.
         System.setProperty("SPRING_DATASOURCE_URL", POSTGRES.getJdbcUrl());
         System.setProperty("SPRING_DATASOURCE_USERNAME", POSTGRES.getUsername());
-        System.setProperty("SPRING_DATASOURCE_PASSWORD", POSTGRES.getPassword());
-        // 운영 프로필의 sslmode는 verify-full로 고정이다. 이 시험 DB 컨테이너는 TLS가 없으므로 시험 전용 시스템 속성으로만 끈다.
-        System.setProperty("spring.datasource.hikari.data-source-properties.sslmode", "disable");
+        // 필수 비밀 3개는 참조로만 받는다(RPL-638). 조회 경계는 시험용 가짜이며 값은 시험 내부에서만 쓴다.
+        System.setProperty("APP_PROTECTED_VALUE_REFS",
+                "{\"spring.datasource.password\":\"" + DB_REF + "\","
+                        + "\"jwt.secret-key\":\"" + JWT_REF + "\","
+                        + "\"gateway.internal-secret\":\"" + GW_REF + "\"}");
+        ProtectedValueEnvironmentPostProcessor.secretFetcherForTesting = (arn, timeout) -> switch (arn) {
+            case DB_REF -> POSTGRES.getPassword();
+            case JWT_REF -> "lambda-contract-test-signing-key-at-least-32-bytes";
+            case GW_REF -> GATEWAY_SECRET;
+            default -> throw new IllegalStateException("unexpected test reference");
+        };
         System.setProperty("REDIS_HOST", "localhost");
         System.setProperty("REDIS_PORT", "6379");
         System.setProperty("VALKEY_TLS_ENABLED", "false");
-        System.setProperty("JWT_SECRET_KEY", "lambda-contract-test-signing-key-at-least-32-bytes");
         System.setProperty("JWT_ACCESS_TOKEN_VALIDITY", "3600000");
         System.setProperty("JWT_REFRESH_TOKEN_VALIDITY", "86400000");
-        System.setProperty("GATEWAY_INTERNAL_SECRET", GATEWAY_SECRET);
         System.setProperty("CARELOG_CORS_ALLOWED_ORIGINS", ALLOWED_ORIGIN);
+    }
+
+    @AfterAll
+    static void restoreSeams() {
+        DatasourceGuard.trustAnchorPath = DatasourceGuard.CA_PATH;
+        ProtectedValueEnvironmentPostProcessor.secretFetcherForTesting = null;
+    }
+
+    /** 서버 인증서를 서명하지 않은 CA로는 연결이 실패해야 한다(검증 경계가 실제로 막는지 확인). */
+    @Test
+    void untrustedCaIsRefusedAtConnect() throws Exception {
+        DatasourceGuard.trustAnchorPath = TLS.wrongCaFile().toString();
+        try {
+            String url = DatasourceGuard.canonicalUrl(POSTGRES.getJdbcUrl());
+            assertThatThrownBy(() -> {
+                try (Connection ignored = DriverManager.getConnection(url, POSTGRES.getUsername(), POSTGRES.getPassword())) {
+                    // 여기 도달하면 신뢰하지 않는 CA가 통과한 것이다.
+                }
+            }).isInstanceOf(java.sql.SQLException.class);
+        } finally {
+            DatasourceGuard.trustAnchorPath = TLS.caFile().toString();
+        }
     }
 
     @Test

@@ -1,5 +1,6 @@
 package carelog.carelog.lambda;
 
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -50,6 +51,8 @@ final class ProtectedValueLoader {
 
     private static final String SSM_PREFIX = "arn:aws:ssm:";
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper STRICT_MAPPER = new ObjectMapper()
+            .configure(JsonParser.Feature.STRICT_DUPLICATE_DETECTION, true);
 
     /** 조회 한 번의 상한. 전체 제한 시간이 남아 있으면 그보다 짧게 잘라 보낸다. */
     static final Duration CALL_LIMIT = Duration.ofSeconds(CALL_LIMIT_SECONDS);
@@ -204,10 +207,11 @@ final class ProtectedValueLoader {
     private Map<String, String> parseRefs(String refsJson) {
         JsonNode root;
         try {
-            root = MAPPER.readTree(refsJson);
+            // 같은 키가 두 번 있으면 뒤 값이 이기는 것을 막으려고 STRICT 파서를 쓴다.
+            root = STRICT_MAPPER.readTree(refsJson);
         } catch (JsonProcessingException e) {
             // 입력 내용은 남기지 않는다.
-            throw new IllegalStateException(REFS_VARIABLE + " 형식이 JSON 객체가 아니다");
+            throw new IllegalStateException(REFS_VARIABLE + " 형식이 JSON 객체가 아니거나 같은 키가 중복되었다");
         }
         if (root == null || !root.isObject() || root.isEmpty()) {
             throw new IllegalStateException(REFS_VARIABLE + " 형식이 JSON 객체가 아니거나 비어 있다");

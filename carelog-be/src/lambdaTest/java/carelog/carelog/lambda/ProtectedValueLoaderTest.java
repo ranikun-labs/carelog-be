@@ -59,6 +59,19 @@ class ProtectedValueLoaderTest {
     }
 
     @Test
+    void duplicateReferenceKeyIsRejectedNotOverwritten() {
+        FakeFetcher fetcher = new FakeFetcher();
+        fetcher.responses.put(ARN_A, "first");
+        fetcher.responses.put(ARN_B, "second");
+        assertThatThrownBy(() -> new ProtectedValueLoader(fetcher, LONG).load(
+                "{\"gateway.internal-secret\":\"" + ARN_A + "\",\"gateway.internal-secret\":\"" + ARN_B + "\"}"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(ProtectedValueLoader.REFS_VARIABLE)
+                .hasMessageNotContaining(ARN_B);
+        assertThat(fetcher.calls).isEmpty();
+    }
+
+    @Test
     void absentOrBlankInputLoadsNothing() {
         FakeFetcher fetcher = new FakeFetcher();
         assertThat(new ProtectedValueLoader(fetcher, LONG).load(null)).isEmpty();
