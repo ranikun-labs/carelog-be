@@ -108,8 +108,23 @@ final class DatasourceGuard {
      * 설정 이름이 Hikari 연결을 덮어쓰는지 본다. 느슨한 이름(대소문자, 하이픈, 밑줄, 점)과
      * 환경 변수 형태(SPRING_DATASOURCE_HIKARI_...)를 같은 규칙으로 읽는다.
      */
+    /** 데이터소스 종류·드라이버, Flyway·Liquibase 별도 연결, Hibernate 연결 설정은 Lambda에서 바꿀 수 없다(RPL-636 보강). */
+    static boolean isForbiddenConnectionName(String name) {
+        String n = name.toLowerCase(Locale.ROOT).replaceAll("[-_.\\[\\]]", "");
+        if (n.startsWith("springflyway")) {
+            // 별도 연결·기동 실행을 만드는 키만 본다(locations 등 마이그레이션 위치는 공통 설정이 쓴다).
+            String rest = n.substring("springflyway".length());
+            return rest.equals("url") || rest.equals("user") || rest.equals("password")
+                    || rest.equals("driverclassname") || rest.equals("enabled");
+        }
+        return n.startsWith("springdatasourcetype")
+                || n.startsWith("springdatasourcedriverclassname")
+                || n.startsWith("springliquibase")
+                || n.startsWith("springjpapropertieshibernateconnection");
+    }
+
     static boolean isForbiddenHikariName(String name) {
-        String normalized = name.toLowerCase(Locale.ROOT).replaceAll("[-_.]", "");
+        String normalized = name.toLowerCase(Locale.ROOT).replaceAll("[-_.\\[\\]]", "");
         String prefix = "springdatasourcehikari";
         if (!normalized.startsWith(prefix)) {
             return false;
