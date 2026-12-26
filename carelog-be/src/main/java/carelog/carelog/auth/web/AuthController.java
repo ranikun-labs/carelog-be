@@ -51,19 +51,35 @@ public class AuthController {
             @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "인증 필요 - 유효한 Access Token이 필요합니다.",
                     content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     })
+    // RPL-427: 폐기 없이 204를 주면 거짓 성공이므로, 인증 주체나 Bearer 토큰이 없으면 401로 거부한다.
+    // 세션 삭제 또는 access 차단 중 하나라도 실패하면 204가 아니라 503(LogoutIncompleteException 처리기)이다.
     @PostMapping("/logout")
-    public ResponseEntity<Void> logout(
+    public ResponseEntity<?> logout(
             @Parameter(hidden = true) Authentication authentication,
             @RequestHeader("Authorization") String authHeader
     ) {
+        if (authentication == null || authentication.getName() == null || !authHeader.startsWith("Bearer ")) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
         // authentication.getName()은 Identity Foundation B0부터 accountId 문자열이다(과거 loginId 대체).
         UUID accountId = UUID.fromString(authentication.getName());
-        if (!authHeader.startsWith("Bearer ")) {
-            return ApiResponse.noContent();
-        }
         String accessToken = authHeader.substring(7);
         authService.logout(accountId, accessToken);
         return ApiResponse.noContent();
+    }
+
+    /**
+     * 503 본문은 재시도 가능 여부와 세션 폐기 여부만 담는다. 저장소 이름·오류 상세·토큰은 넣지 않는다.
+     */
+    @ExceptionHandler(LogoutIncompleteException.class)
+    public ResponseEntity<ApiResponse<LogoutIncompleteResponse>> handleLogoutIncomplete(LogoutIncompleteException e) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .cacheControl(CacheControl.noStore())
+                .body(ApiResponse.of(
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        "로그아웃을 완료하지 못했습니다. 같은 요청을 다시 보내 주세요.",
+                        new LogoutIncompleteResponse("LOGOUT_INCOMPLETE", true, e.isSessionRevoked())
+                ));
     }
 
     @Operation(summary = "토큰 갱신", description = "Refresh Token으로 새로운 Access Token과 Refresh Token을 발급받습니다.")

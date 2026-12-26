@@ -2,6 +2,7 @@ package carelog.carelog.auth.app;
 
 
 import carelog.carelog.auth.app.port.*;
+import io.jsonwebtoken.JwtException;
 import carelog.carelog.auth.web.dto.request.*;
 import carelog.carelog.auth.web.dto.response.*;
 import carelog.carelog.common.web.exception.*;
@@ -90,15 +91,51 @@ public class AuthServiceImpl implements AuthService {
         return new LoginResponse(tokens.accessToken(), tokens.refreshToken());
     }
 
+    /**
+     * 로그아웃 (RPL-427, 계약 §9.2~§9.4).
+     *
+     * <p>1단계: refresh 세션 삭제를 먼저 하고 세션 어댑터의 자체 트랜잭션으로 커밋을 확정한다.
+     * 2단계: 커밋 뒤에 access 토큰을 Redis에 차단한다. 차단 실패가 세션 삭제를 되돌리지 않도록
+     * 이 메서드는 트랜잭션을 열지 않는다(NOT_SUPPORTED). 하나라도 실패하면 {@link LogoutIncompleteException}.
+     * 같은 요청을 다시 보내도 안전하다(세션이 없어도 차단을 수행한다).
+     */
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void logout(UUID accountId, String accessToken) {
-        Duration ttl = jwtTokenProvider.getRemainingValidity(accessToken);
-        tokenBlacklistPort.addToBlacklist(accessToken, ttl);
+        try {
+            tokenSessionPort.deleteForAccount(accountId);
+        } catch (RuntimeException e) {
+            // 오류 상세·토큰 값은 로그에 남기지 않는다.
+            log.error("로그아웃 세션 삭제 실패: accountId={}, errorType={}", accountId, e.getClass().getSimpleName());
+            throw new LogoutIncompleteException(false);
+        }
 
-        // Refresh Session 삭제 (blacklist → delete 순서 보존)
-        tokenSessionPort.deleteForAccount(accountId);
+        Duration ttl = blacklistTtl(accessToken);
+        if (ttl.isZero() || ttl.isNegative()) {
+            // 만료되었거나 서명 검증을 통과하지 못한 토큰은 게이트웨이가 이미 거부한다. 차단할 것이 없다.
+            log.info("로그아웃 완료(차단 대상 없음): {}", accountId);
+            return;
+        }
+
+        try {
+            tokenBlacklistPort.addToBlacklist(accessToken, ttl);
+        } catch (RuntimeException e) {
+            log.error("로그아웃 access 차단 실패: accountId={}, errorType={}", accountId, e.getClass().getSimpleName());
+            throw new LogoutIncompleteException(true);
+        }
         log.info("로그아웃: {}", accountId);
+    }
+
+    /**
+     * 남은 수명 계산. 예외가 나도 세션 삭제를 건너뛰게 하지 않는다(호출 전에 세션을 이미 지웠다).
+     * 만료·서명 불일치 토큰은 0으로 본다. 이 경로는 만료 토큰을 새로 허용하지 않는다(O-11 상한은 별도).
+     */
+    private Duration blacklistTtl(String accessToken) {
+        try {
+            return jwtTokenProvider.getRemainingValidity(accessToken);
+        } catch (JwtException | IllegalArgumentException e) {
+            return Duration.ZERO;
+        }
     }
 
     // noRollbackFor: 재사용 감지·만료·비활성 처리는 폐기/삭제를 커밋한 뒤 예외로 응답해야 한다.
@@ -121,6 +158,10 @@ public class AuthServiceImpl implements AuthService {
         } catch (IllegalArgumentException e) {
             throw new CustomException(ExceptionStatus.INVALID_REFRESH_TOKEN);
         }
+
+        // 2-1. 로그아웃과 직렬화: 같은 계정의 세션 변경을 트랜잭션 끝까지 잠근다(RPL-427).
+        // 잠금 없이는 회전(새 행 삽입)과 로그아웃 삭제가 겹쳐 회전으로 만든 새 세션이 로그아웃 뒤에도 남는다.
+        tokenSessionPort.lockAccountSessions(accountId);
 
         // 3. Session 조회 (원문은 해시로만 조회하고 행을 잠근다, 로그·예외에 토큰 값을 넣지 않는다)
         RefreshSession session = tokenSessionPort.findByToken(refreshToken)

@@ -7,6 +7,7 @@ import carelog.carelog.auth.domain.RefreshToken;
 import carelog.carelog.auth.domain.RefreshTokenRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -100,8 +101,16 @@ public class LegacyTokenSessionAdapter implements TokenSessionPort {
     }
 
     @Override
+    @Transactional
     public void deleteForAccount(UUID accountId) {
+        lockAccountSessions(accountId);
         refreshTokenRepository.deleteByAccountId(accountId);
+    }
+
+    @Override
+    public void lockAccountSessions(UUID accountId) {
+        // 계정 단위 transaction-level advisory lock. 회전 경로와 같은 키를 쓰므로 순서가 직렬화된다.
+        refreshTokenRepository.lockAccountSessions(accountId.toString());
     }
 
     @Override
