@@ -155,4 +155,32 @@ class AuthLogoutRevocationOrderTest {
         verify(tokenSessionPort).deleteForAccount(ACCOUNT_ID);
         verify(tokenBlacklistPort, never()).addToBlacklist(any(), any());
     }
+
+    @DisplayName("서명 불일치 토큰은 204가 아니라 세션 삭제를 확정한 뒤 503용 예외(sessionRevoked=true)를 던지고 차단은 기록하지 않는다")
+    @Test
+    void invalidSignature_keepsSessionDeletedAndReportsIncomplete() {
+        when(jwtTokenProvider.getRemainingValidity(ACCESS_TOKEN))
+                .thenThrow(new io.jsonwebtoken.security.SignatureException("bad signature"));
+
+        assertThatThrownBy(() -> authService.logout(ACCOUNT_ID, ACCESS_TOKEN))
+                .isInstanceOfSatisfying(LogoutIncompleteException.class,
+                        e -> org.assertj.core.api.Assertions.assertThat(e.isSessionRevoked()).isTrue());
+
+        verify(tokenSessionPort).deleteForAccount(ACCOUNT_ID);
+        verify(tokenBlacklistPort, never()).addToBlacklist(any(), any());
+    }
+
+    @DisplayName("형식이 깨진 토큰도 204가 아니라 세션 삭제 확정 뒤 503용 예외(sessionRevoked=true)를 던진다")
+    @Test
+    void malformedToken_keepsSessionDeletedAndReportsIncomplete() {
+        when(jwtTokenProvider.getRemainingValidity(ACCESS_TOKEN))
+                .thenThrow(new io.jsonwebtoken.MalformedJwtException("malformed"));
+
+        assertThatThrownBy(() -> authService.logout(ACCOUNT_ID, ACCESS_TOKEN))
+                .isInstanceOfSatisfying(LogoutIncompleteException.class,
+                        e -> org.assertj.core.api.Assertions.assertThat(e.isSessionRevoked()).isTrue());
+
+        verify(tokenSessionPort).deleteForAccount(ACCOUNT_ID);
+        verify(tokenBlacklistPort, never()).addToBlacklist(any(), any());
+    }
 }

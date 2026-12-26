@@ -9,6 +9,7 @@ import carelog.carelog.auth.app.port.TokenBlacklistPort;
 import carelog.carelog.auth.domain.RefreshTokenRepository;
 import carelog.carelog.auth.web.dto.request.LoginRequest;
 import carelog.carelog.auth.web.dto.request.TokenRefreshRequest;
+import carelog.carelog.auth.web.dto.response.TokenRefreshResponse;
 import carelog.carelog.common.web.exception.CustomException;
 import carelog.carelog.common.web.exception.ExceptionStatus;
 import carelog.carelog.user.app.UserService;
@@ -30,6 +31,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -82,9 +84,22 @@ class LogoutRevocationIntegrationTest {
                 Integer.class, accountId);
     }
 
-    /** 대기 중인 상대 요청이 잠금에 막혀 있는지 확인하기 위해 잠시 기다린다(결정성은 잠금 보유 쪽이 커밋하기 전까지로 보장). */
-    private static void settle() throws InterruptedException {
-        Thread.sleep(1000);
+    /**
+     * 상대 요청이 advisory lock 대기(granted=false)에 실제로 들어갔는지 pg_locks로 확인한다.
+     * 시간 대기 대신 대기 상태를 관측하므로 결과가 실행 속도에 의존하지 않는다.
+     */
+    private void awaitBlockedOnAdvisoryLock() throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            Integer waiting = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted",
+                    Integer.class);
+            if (waiting != null && waiting > 0) {
+                return;
+            }
+            Thread.sleep(20);
+        }
+        throw new AssertionError("상대 요청이 계정 잠금에서 대기하지 않았다");
     }
 
     @Test
@@ -95,27 +110,39 @@ class LogoutRevocationIntegrationTest {
         String access = jwtTokenProvider.generateAccessToken(accountId, UUID.randomUUID(), "MANAGER", UUID.randomUUID());
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch refreshed = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
         try {
-            // 회전 트랜잭션: 계정 잠금을 잡고 새 행을 삽입한 채 커밋 전까지 유지한다.
+            // 회전 트랜잭션: refresh 호출 뒤 커밋을 release가 풀 때까지 멈춘다. 계정 잠금은 그동안 유지된다.
             Future<Object> rotation = pool.submit(() -> tx.execute(status -> {
                 try {
-                    return authService.refreshToken(new TokenRefreshRequest(refresh[0]));
-                } catch (CustomException e) {
-                    return e;
+                    TokenRefreshResponse response = authService.refreshToken(new TokenRefreshRequest(refresh[0]));
+                    refreshed.countDown();
+                    release.await(60, TimeUnit.SECONDS);
+                    return response;
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                } finally {
+                    refreshed.countDown();
                 }
             }));
-            settle();
-            // 로그아웃은 잠금 대기에 들어가야 한다. 회전이 커밋한 뒤에야 진행한다.
+            assertThat(refreshed.await(30, TimeUnit.SECONDS)).isTrue();
+
+            // 로그아웃은 회전이 잡은 잠금에서 대기해야 한다.
             Future<Object> logout = pool.submit((Callable<Object>) () -> {
                 authService.logout(accountId, access);
                 return "done";
             });
-            settle();
+            awaitBlockedOnAdvisoryLock();
             assertThat(logout.isDone()).as("로그아웃은 회전 커밋 전까지 대기해야 한다").isFalse();
 
+            // 회전 커밋을 풀고, 대기하던 로그아웃이 그 뒤에 끝나야 한다.
+            release.countDown();
             assertThat(rotation.get(30, TimeUnit.SECONDS)).isNotNull();
             assertThat(logout.get(30, TimeUnit.SECONDS)).isEqualTo("done");
         } finally {
+            release.countDown();
             pool.shutdownNow();
         }
         assertThat(activeSessions(accountId)).as("로그아웃 뒤 사용 가능한 세션이 없어야 한다").isZero();
@@ -130,20 +157,23 @@ class LogoutRevocationIntegrationTest {
         UUID accountId = createManagerAndLogin("rpl427-out-first", refresh);
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
         try {
-            // 로그아웃 쪽 임계구역을 재현한다: 같은 잠금 키를 잡고 삭제를 실행한 뒤 커밋을 늦춘다.
+            // 로그아웃 쪽 임계구역을 재현한다: 같은 잠금 키와 같은 삭제를 실행하고 커밋을 release까지 늦춘다.
             Future<Object> logoutHold = pool.submit(() -> tx.execute(status -> {
-                // 로그아웃 삭제와 같은 키·같은 쿼리 순서를 쓴다.
                 refreshTokenRepository.lockAccountSessions(accountId.toString());
                 refreshTokenRepository.deleteByAccountId(accountId);
+                held.countDown();
                 try {
-                    Thread.sleep(1500);
+                    release.await(60, TimeUnit.SECONDS);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
                 }
                 return "held";
             }));
-            settle();
+            assertThat(held.await(30, TimeUnit.SECONDS)).isTrue();
             Future<Object> rotation = pool.submit(() -> {
                 try {
                     return authService.refreshToken(new TokenRefreshRequest(refresh[0]));
@@ -151,6 +181,9 @@ class LogoutRevocationIntegrationTest {
                     return e;
                 }
             });
+            awaitBlockedOnAdvisoryLock();
+            assertThat(rotation.isDone()).as("회전은 로그아웃 커밋 전까지 대기해야 한다").isFalse();
+            release.countDown();
             Object rotationResult = rotation.get(30, TimeUnit.SECONDS);
             assertThat(logoutHold.get(30, TimeUnit.SECONDS)).isEqualTo("held");
             assertThat(rotationResult).isInstanceOf(CustomException.class);

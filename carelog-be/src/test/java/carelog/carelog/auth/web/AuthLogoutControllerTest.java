@@ -55,6 +55,16 @@ class AuthLogoutControllerTest {
         verify(authService, never()).logout(any(), anyString());
     }
 
+    @DisplayName("Authorization 헤더가 아예 없어도 500이 아니라 401이고 폐기를 시도하지 않는다")
+    @Test
+    void missingAuthorizationHeader_returns401AndNeverRevokes() throws Exception {
+        mvc.perform(post("/auth/logout")
+                        .principal(authentication()))
+                .andExpect(status().isUnauthorized());
+
+        verify(authService, never()).logout(any(), anyString());
+    }
+
     @DisplayName("인증 주체가 없으면 401이고 폐기를 시도하지 않는다")
     @Test
     void missingAuthentication_returns401AndNeverRevokes() throws Exception {
