@@ -1,6 +1,7 @@
 package carelog.carelog;
 
 import org.springframework.boot.SpringApplication;
+import carelog.carelog.common.config.ProdRequiredSecretsInitializer;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
 import org.springframework.data.jpa.repository.config.EnableJpaAuditing;
@@ -11,7 +12,10 @@ import org.springframework.data.jpa.repository.config.EnableJpaAuditing;
 public class CarelogApplication {
 
 	public static void main(String[] args) {
-		SpringApplication.run(CarelogApplication.class, args);
+		// RPL-653: 배포 프로필의 필수 비밀 점검. 설정이 준비된 뒤, 빈 생성 전에 실행된다.
+		SpringApplication application = new SpringApplication(CarelogApplication.class);
+		application.addInitializers(new ProdRequiredSecretsInitializer());
+		application.run(args);
 	}
 
 }
