@@ -2,7 +2,7 @@ package carelog.carelog.auth.app;
 
 
 import carelog.carelog.auth.app.port.*;
-import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.ExpiredJwtException;
 import carelog.carelog.auth.web.dto.request.*;
 import carelog.carelog.auth.web.dto.response.*;
 import carelog.carelog.common.web.exception.*;
@@ -112,8 +112,8 @@ public class AuthServiceImpl implements AuthService {
 
         Duration ttl = blacklistTtl(accessToken);
         if (ttl.isZero() || ttl.isNegative()) {
-            // 만료되었거나 서명 검증을 통과하지 못한 토큰은 게이트웨이가 이미 거부한다. 차단할 것이 없다.
-            log.info("로그아웃 완료(차단 대상 없음): {}", accountId);
+            // 서명은 유효하고 만료된 토큰만 여기로 온다. 살아 있는 access가 없으므로 차단할 것이 없다.
+            log.info("로그아웃 완료(만료 토큰, 차단 대상 없음): {}", accountId);
             return;
         }
 
@@ -127,14 +127,18 @@ public class AuthServiceImpl implements AuthService {
     }
 
     /**
-     * 남은 수명 계산. 예외가 나도 세션 삭제를 건너뛰게 하지 않는다(호출 전에 세션을 이미 지웠다).
-     * 만료·서명 불일치 토큰은 0으로 본다. 이 경로는 만료 토큰을 새로 허용하지 않는다(O-11 상한은 별도).
+     * 남은 수명 계산. 만료된 토큰(서명은 유효)만 0으로 본다.
+     * 서명 불일치·형식 오류 등 그 밖의 검증 실패는 204로 바꾸지 않고 미완료(sessionRevoked=true, 503)로 알린다.
+     * 세션 삭제는 이미 커밋되었으므로 되돌리지 않는다(계약 §9.2, §9.4).
      */
     private Duration blacklistTtl(String accessToken) {
         try {
             return jwtTokenProvider.getRemainingValidity(accessToken);
-        } catch (JwtException | IllegalArgumentException e) {
+        } catch (ExpiredJwtException e) {
             return Duration.ZERO;
+        } catch (RuntimeException e) {
+            log.error("로그아웃 access 토큰 검증 실패: errorType={}", e.getClass().getSimpleName());
+            throw new LogoutIncompleteException(true);
         }
     }
 

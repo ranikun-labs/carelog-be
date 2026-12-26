@@ -45,20 +45,23 @@ public class AuthController {
         return ApiResponse.ok(response);
     }
 
-    @Operation(summary = "로그아웃", description = "현재 로그인된 사용자의 Refresh Token을 삭제하여 로그아웃합니다.")
+    @Operation(summary = "로그아웃", description = "현재 로그인된 사용자의 Refresh Token을 삭제하고 Access Token을 차단합니다. 두 단계가 모두 성공해야 204입니다.")
     @ApiResponses({
-            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "로그아웃 성공"),
-            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "인증 필요 - 유효한 Access Token이 필요합니다.",
-                    content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "204", description = "로그아웃 성공(세션 삭제와 Access 차단 모두 완료)"),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "401", description = "인증 필요 - 유효한 Bearer Access Token이 필요합니다.",
+                    content = @Content(schema = @Schema(implementation = ErrorResponse.class))),
+            @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503", description = "로그아웃 미완료 - 같은 요청을 다시 보내면 됩니다. sessionRevoked는 세션 삭제 완료 여부입니다.",
+                    content = @Content(schema = @Schema(implementation = LogoutIncompleteResponse.class)))
     })
     // RPL-427: 폐기 없이 204를 주면 거짓 성공이므로, 인증 주체나 Bearer 토큰이 없으면 401로 거부한다.
     // 세션 삭제 또는 access 차단 중 하나라도 실패하면 204가 아니라 503(LogoutIncompleteException 처리기)이다.
     @PostMapping("/logout")
     public ResponseEntity<?> logout(
             @Parameter(hidden = true) Authentication authentication,
-            @RequestHeader("Authorization") String authHeader
+            @RequestHeader(value = "Authorization", required = false) String authHeader
     ) {
-        if (authentication == null || authentication.getName() == null || !authHeader.startsWith("Bearer ")) {
+        if (authentication == null || authentication.getName() == null
+                || authHeader == null || !authHeader.startsWith("Bearer ")) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         // authentication.getName()은 Identity Foundation B0부터 accountId 문자열이다(과거 loginId 대체).
