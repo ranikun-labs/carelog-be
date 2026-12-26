@@ -41,6 +41,12 @@ DB 연결 TLS는 고정이다: 주소에 `sslmode=verify-full`, `sslrootcert=/va
 - 제한: 비밀 조회 전체 5초. 호출 하나는 남은 시간과 3초 중 짧은 쪽으로 자른다. 재시도는 SDK 기본 정책을 쓰며 같은 상한 안에서 돈다.
 - 필수 값이 이 계약으로도 환경 변수로도 없으면 `${...}` placeholder 때문에 기동이 실패한다.
 - 기본 ECS 산출물(bootJar)에는 이 로더와 `secretsmanager` jar가 없다. `dynamodb` 의존성이 이미 끌어오는 `aws-core`·`sdk-core` jar는 기존부터 있었다.
+- SSM Parameter Store 참조(RPL-636, RPL-638 보강): `arn:aws:ssm:<리전>:<계정 12자리>:parameter/ranikun/<env>/carelog/<key>` 형식만 받는다. `#키`는 쓸 수 없다(값 하나당 파라미터 하나).
+  - 리전은 실행 리전(`AWS_REGION`)과 같아야 한다. 서비스 경로는 `carelog`여야 한다. 둘 중 하나라도 다르면 호출 전에 기동을 멈춘다. 실행 리전을 알 수 없으면 SSM 참조는 거절한다.
+  - `<env>`는 현재 Lambda 실행 설정에 이름이 없어 비교하지 않는다(미확인). 환경 값을 실행 설정에 넣게 되면 같은 방식으로 비교를 추가한다.
+  - 오류 메시지에는 속성 이름만 남는다. 리전·계정·경로 값도 남기지 않는다.
+- 연결을 만드는 설정은 비밀 참조의 속성 이름으로도 넣을 수 없다. 대상은 `spring.jpa.properties.*`, `hibernate.*`, `jakarta.persistence.jdbc.*`, `javax.persistence.jdbc.*`, JPA 이름에 connection·datasource가 든 키, `spring.datasource.connection-fetch`(DataSource 프록시화)다.
+  - 예외는 이름으로만 허용한다. `spring.jpa.properties.hibernate.dialect`(application-lambda.yml), `spring.jpa.properties.hibernate.default_batch_fetch_size`(application.yml). 둘 다 연결 주소·풀과 무관한 앱 기본값이다.
 시험은 위 항목에 합성 값을 넣는다. 실제 값은 시험 코드에 적지 않는다.
 
 ## 안 바뀐 것

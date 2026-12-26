@@ -121,10 +121,47 @@ final class DatasourceGuard {
             return rest.equals("url") || rest.equals("user") || rest.equals("password")
                     || rest.equals("driverclassname") || rest.equals("enabled");
         }
+        // connection-fetch=lazy는 DataSource를 프록시로 감싸 최종 연결 검사를 빠지게 하므로 거절한다(RPL-638).
         return n.startsWith("springdatasourcetype")
                 || n.startsWith("springdatasourcedriverclassname")
-                || n.startsWith("springliquibase")
-                || n.startsWith("springjpapropertieshibernateconnection");
+                || n.startsWith("springdatasourceconnectionfetch")
+                || n.startsWith("springliquibase");
+    }
+
+    /**
+     * JPA·Hibernate 쪽 연결 설정. spring.jpa.properties.*, hibernate.*, jakarta/javax.persistence.jdbc.*,
+     * 그리고 JPA 이름에 connection 또는 datasource가 들어간 키는 모두 거절한다(RPL-638).
+     * 연결을 만들지 않는 기본값은 {@link #isAllowedJpaDefault(String)}에서만 예외로 둔다.
+     */
+    static boolean isForbiddenJpaName(String name) {
+        String n = normalizeName(name);
+        if (n.startsWith("springjpaproperties") || n.startsWith("hibernate")
+                || n.startsWith("jakartapersistencejdbc") || n.startsWith("javaxpersistencejdbc")) {
+            return true;
+        }
+        boolean jpa = n.startsWith("springjpa") || n.startsWith("jakartapersistence") || n.startsWith("javaxpersistence");
+        return jpa && (n.contains("connection") || n.contains("datasource"));
+    }
+
+    /**
+     * 연결을 만들지 않는 앱 기본값으로 yml에 묶인 이름만 허용한다. 이름 기준이며 값은 보지 않는다.
+     * hibernate.dialect: application-lambda.yml, Dialect를 명시해 메타데이터 탐지를 막는다. 연결 주소를 만들지 않는다.
+     * hibernate.default_batch_fetch_size: application.yml, 배치 조회 크기(풀·주소와 무관).
+     */
+    static boolean isAllowedJpaDefault(String name) {
+        String n = normalizeName(name);
+        return n.equals("springjpapropertieshibernatedialect")
+                || n.equals("springjpapropertieshibernatedefaultbatchfetchsize");
+    }
+
+    /** 거절 대상 이름 전체. 비밀 참조의 속성 이름처럼 예외 없이 막아야 하는 곳에서 쓴다. */
+    static boolean isForbiddenPropertyName(String name) {
+        return isForbiddenHikariName(name) || isForbiddenConnectionName(name) || isForbiddenJpaName(name);
+    }
+
+    /** 대소문자·하이픈·밑줄·점·대괄호를 무시한 같은 이름 키(환경 변수 표기 포함). */
+    private static String normalizeName(String name) {
+        return name.toLowerCase(Locale.ROOT).replaceAll("[-_.\\[\\]]", "");
     }
 
     static boolean isForbiddenHikariName(String name) {

@@ -21,6 +21,7 @@ class ProtectedValueSsmTest {
     private static final String SECRET_ARN = "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:carelog/app-AbCdEf";
     private static final String SSM_DB = "arn:aws:ssm:ap-northeast-2:123456789012:parameter/ranikun/dev/carelog/db-password";
     private static final String SSM_JWT = "arn:aws:ssm:ap-northeast-2:123456789012:parameter/ranikun/dev/carelog/jwt-key";
+    private static final String REGION = "ap-northeast-2";
     private static final Duration LONG = Duration.ofSeconds(5);
     private static final SecretFetcherUnsupported NO_SECRETS = new SecretFetcherUnsupported();
 
@@ -60,7 +61,7 @@ class ProtectedValueSsmTest {
     }
 
     private static ProtectedValueLoader loader(FakeSsm ssm, Duration budget) {
-        return new ProtectedValueLoader(NO_SECRETS, ssm, budget);
+        return new ProtectedValueLoader(NO_SECRETS, ssm, budget, REGION);
     }
 
     @Test
@@ -73,7 +74,7 @@ class ProtectedValueSsmTest {
                 + "\"jwt.secret-key\":\"" + SSM_JWT + "\","
                 + "\"spring.datasource.username\":\"" + SECRET_ARN + "#user\"}";
 
-        Map<String, String> values = new ProtectedValueLoader(sm, ssm, LONG).load(refs);
+        Map<String, String> values = new ProtectedValueLoader(sm, ssm, LONG, REGION).load(refs);
 
         assertThat(values).containsExactlyInAnyOrderEntriesOf(Map.of(
                 "spring.datasource.password", "pw-ssm",
@@ -86,7 +87,7 @@ class ProtectedValueSsmTest {
         FakeSsm ssm = new FakeSsm();
         StringBuilder refs = new StringBuilder("{");
         for (int i = 0; i < 11; i++) {
-            String name = "/ranikun/dev/svc/k" + i;
+            String name = "/ranikun/dev/carelog/k" + i;
             ssm.store.put(name, "v" + i);
             refs.append(i == 0 ? "" : ",").append("\"p.k").append(i).append("\":\"")
                     .append("arn:aws:ssm:ap-northeast-2:123456789012:parameter").append(name).append("\"");
@@ -117,7 +118,7 @@ class ProtectedValueSsmTest {
     @Test
     void responseInAnyOrderIsMatchedByNameAndArnNotPosition() {
         // GetParameters 응답은 요청 순서가 아니라 알파벳 순서로 온다. 위치로 짝짓지 않는지 역순 응답으로 확인한다.
-        String[] names = {"/ranikun/dev/svc/c-key", "/ranikun/dev/svc/a-key", "/ranikun/dev/svc/b-key"};
+        String[] names = {"/ranikun/dev/carelog/c-key", "/ranikun/dev/carelog/a-key", "/ranikun/dev/carelog/b-key"};
         Map<String, String> expected = Map.of(
                 "p.c", "value-c", "p.a", "value-a", "p.b", "value-b");
         ProtectedValueLoader.ParameterFetcher reversed = (region, requested, timeout) -> {
@@ -135,7 +136,7 @@ class ProtectedValueSsmTest {
                 + "\"p.a\":\"arn:aws:ssm:ap-northeast-2:123456789012:parameter" + names[1] + "\","
                 + "\"p.b\":\"arn:aws:ssm:ap-northeast-2:123456789012:parameter" + names[2] + "\"}";
 
-        Map<String, String> values = new ProtectedValueLoader(NO_SECRETS, reversed, LONG).load(refs);
+        Map<String, String> values = new ProtectedValueLoader(NO_SECRETS, reversed, LONG, REGION).load(refs);
 
         assertThat(values).containsExactlyInAnyOrderEntriesOf(expected);
     }
@@ -145,7 +146,7 @@ class ProtectedValueSsmTest {
         FakeSsm ssm = new FakeSsm();
         ProtectedValueLoader.ParameterFetcher dropsEverything = (r, n, t) ->
                 new ProtectedValueLoader.SsmBatch(Map.of(), List.of());
-        assertThatThrownBy(() -> new ProtectedValueLoader(NO_SECRETS, dropsEverything, LONG)
+        assertThatThrownBy(() -> new ProtectedValueLoader(NO_SECRETS, dropsEverything, LONG, REGION)
                 .load("{\"spring.datasource.password\":\"" + SSM_DB + "\"}"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("spring.datasource.password")
@@ -210,7 +211,7 @@ class ProtectedValueSsmTest {
                 Map.of("/ranikun/dev/carelog/db-password", new ProtectedValueLoader.SsmFound(
                         "arn:aws:ssm:ap-northeast-2:999999999999:parameter/ranikun/dev/carelog/db-password",
                         "SecureString", "pw")), List.of());
-        assertThatThrownBy(() -> new ProtectedValueLoader(NO_SECRETS, otherAccount, LONG)
+        assertThatThrownBy(() -> new ProtectedValueLoader(NO_SECRETS, otherAccount, LONG, REGION)
                 .load("{\"spring.datasource.password\":\"" + SSM_DB + "\"}"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("spring.datasource.password")
@@ -259,5 +260,47 @@ class ProtectedValueSsmTest {
                     .hasMessageNotContaining(arn);
             assertThat(ssm.calls).isEmpty();
         }
+    }
+
+    @Test
+    void ssmRegionMustMatchRunRegionBeforeAnyCall() {
+        String arn = "arn:aws:ssm:us-east-1:123456789012:parameter/ranikun/dev/carelog/db-password";
+        FakeSsm ssm = new FakeSsm();
+        assertThatThrownBy(() -> new ProtectedValueLoader(NO_SECRETS, ssm, LONG, REGION)
+                .load("{\"spring.datasource.password\":\"" + arn + "\"}"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("spring.datasource.password")
+                .hasMessageNotContaining(arn)
+                .hasMessageNotContaining("us-east-1");
+        assertThat(ssm.calls).isEmpty();
+    }
+
+    @Test
+    void ssmServiceMustBeCarelogBeforeAnyCall() {
+        String[] bad = {
+                "arn:aws:ssm:ap-northeast-2:123456789012:parameter/ranikun/dev/other/db-password",
+                "arn:aws:ssm:ap-northeast-2:123456789012:parameter/ranikun/dev/CARELOG/db-password",
+        };
+        for (String arn : bad) {
+            FakeSsm ssm = new FakeSsm();
+            assertThatThrownBy(() -> new ProtectedValueLoader(NO_SECRETS, ssm, LONG, REGION)
+                    .load("{\"spring.datasource.password\":\"" + arn + "\"}"))
+                    .as(arn)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("spring.datasource.password")
+                    .hasMessageNotContaining(arn);
+            assertThat(ssm.calls).isEmpty();
+        }
+    }
+
+    @Test
+    void ssmReferenceWithoutKnownRunRegionIsRejectedBeforeAnyCall() {
+        FakeSsm ssm = new FakeSsm();
+        assertThatThrownBy(() -> new ProtectedValueLoader(NO_SECRETS, ssm, LONG, null)
+                .load("{\"spring.datasource.password\":\"" + SSM_DB + "\"}"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("spring.datasource.password")
+                .hasMessageNotContaining(SSM_DB);
+        assertThat(ssm.calls).isEmpty();
     }
 }
