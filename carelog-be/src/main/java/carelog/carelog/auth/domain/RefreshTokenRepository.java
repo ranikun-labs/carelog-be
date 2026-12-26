@@ -3,6 +3,8 @@ package carelog.carelog.auth.domain;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
@@ -30,4 +32,11 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
     List<RefreshToken> findByFamilyId(UUID familyId);
 
     void deleteByAccountId(UUID accountId);
+
+    /**
+     * 계정 단위 세션 잠금(RPL-427). 트랜잭션 종료 때 자동 해제되는 advisory lock을 잡는다.
+     * 행 잠금만으로는 회전이 삽입한 새 행을 로그아웃이 보지 못하므로 계정 키로 직렬화한다.
+     */
+    @Query(value = "SELECT pg_advisory_xact_lock(hashtextextended(CAST(:accountKey AS text), 0))", nativeQuery = true)
+    Object lockAccountSessions(@Param("accountKey") String accountKey);
 }

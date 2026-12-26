@@ -290,24 +290,25 @@ class AuthServiceImplCharacterizationTest {
     }
 
     // 5.8 Logout 성공
-    @DisplayName("Logout 성공 시 Access Token을 provider가 계산한 TTL로 blacklist에 등록한 뒤 Refresh Session을 삭제한다")
+    // 5.8 Logout 성공 (RPL-427: 순서 변경 — 세션 삭제 확정 후 access 차단. 계약 §9.2)
+    @DisplayName("Logout 성공 시 Refresh Session을 먼저 삭제한 뒤 provider TTL로 access 토큰을 blacklist에 등록한다")
     @Test
-    void logout_success_blacklistsAccessTokenWithProviderTtlThenDeletesSession() {
+    void logout_success_deletesSessionThenBlacklistsAccessTokenWithProviderTtl() {
         String accessToken = "access-token";
         Duration ttl = Duration.ofMinutes(5);
         when(jwtTokenProvider.getRemainingValidity(accessToken)).thenReturn(ttl);
 
         authService.logout(ACCOUNT_ID, accessToken);
 
-        InOrder inOrder = inOrder(tokenBlacklistPort, tokenSessionPort);
-        inOrder.verify(tokenBlacklistPort).addToBlacklist(accessToken, ttl);
+        InOrder inOrder = inOrder(tokenSessionPort, tokenBlacklistPort);
         inOrder.verify(tokenSessionPort).deleteForAccount(ACCOUNT_ID);
+        inOrder.verify(tokenBlacklistPort).addToBlacklist(accessToken, ttl);
     }
 
-    // 5.9 Logout blacklist 실패
-    @DisplayName("Redis blacklist 등록이 실패하면 예외가 그대로 전파되고 Refresh Session은 삭제되지 않는다")
+    // 5.9 Logout blacklist 실패 (RPL-427: 세션 삭제는 되돌리지 않고, 미완료를 503용 예외로 알린다. 계약 §9.4)
+    @DisplayName("Redis blacklist 등록이 실패하면 Refresh Session 삭제는 유지되고 미완료 예외(sessionRevoked=true)가 전파된다")
     @Test
-    void logout_blacklistFailure_propagatesAndDoesNotDeleteSession() {
+    void logout_blacklistFailure_keepsSessionDeletedAndReportsIncomplete() {
         String accessToken = "access-token";
         Duration ttl = Duration.ofMinutes(5);
         when(jwtTokenProvider.getRemainingValidity(accessToken)).thenReturn(ttl);
@@ -315,9 +316,9 @@ class AuthServiceImplCharacterizationTest {
                 .when(tokenBlacklistPort).addToBlacklist(accessToken, ttl);
 
         assertThatThrownBy(() -> authService.logout(ACCOUNT_ID, accessToken))
-                .isInstanceOf(RuntimeException.class)
-                .hasMessage("redis down");
+                .isInstanceOfSatisfying(LogoutIncompleteException.class,
+                        e -> assertThat(e.isSessionRevoked()).isTrue());
 
-        verify(tokenSessionPort, never()).deleteForAccount(any());
+        verify(tokenSessionPort).deleteForAccount(ACCOUNT_ID);
     }
 }

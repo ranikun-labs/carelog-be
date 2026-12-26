@@ -33,9 +33,15 @@ public interface TokenSessionPort {
     void revokeFamily(RefreshSession session);
 
     /**
-     * 로그아웃 경로: 해당 Account의 refresh 세션을 삭제한다.
+     * 로그아웃 경로: 해당 Account의 refresh 세션을 삭제한다. 자체 트랜잭션으로 커밋까지 끝낸다(RPL-427).
      */
     void deleteForAccount(UUID accountId);
+
+    /**
+     * 같은 Account의 세션 변경(회전·로그아웃 삭제)을 현재 트랜잭션 끝까지 직렬화한다(RPL-427).
+     * 반드시 트랜잭션 안에서 호출한다. 잠금은 커밋 또는 롤백 때 풀린다.
+     */
+    void lockAccountSessions(UUID accountId);
 
     /**
      * 만료 삭제 경로: 특정 세션 하나를 삭제한다.
