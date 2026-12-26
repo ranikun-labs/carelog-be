@@ -98,7 +98,9 @@ public class ProtectedValueEnvironmentPostProcessor implements EnvironmentPostPr
         if (refs == null || refs.isBlank()) {
             return;
         }
-        Map<String, String> values = new ProtectedValueLoader(fetcher, parameterFetcher, BUDGET).load(refs);
+        // 실행 리전은 Lambda가 주는 AWS_REGION(환경 변수 또는 시스템 속성)으로 읽는다.
+        String runRegion = environment.getProperty("AWS_REGION");
+        Map<String, String> values = new ProtectedValueLoader(fetcher, parameterFetcher, BUDGET, runRegion).load(refs);
         if (!values.isEmpty()) {
             environment.getPropertySources().addFirst(new MapPropertySource(SOURCE_NAME, Map.copyOf(values)));
         }

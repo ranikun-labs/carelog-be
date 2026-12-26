@@ -72,8 +72,10 @@ public class RequiredLambdaPropertiesPostProcessor implements EnvironmentPostPro
                 continue;
             }
             for (String name : enumerable.getPropertyNames()) {
+                boolean connectionLike = DatasourceGuard.isForbiddenConnectionName(name)
+                        || DatasourceGuard.isForbiddenJpaName(name);
                 if (DatasourceGuard.isForbiddenHikariName(name)
-                        || (DatasourceGuard.isForbiddenConnectionName(name) && !isAllowedConnectionSetting(environment, name))) {
+                        || (connectionLike && !isAllowedConnectionSetting(environment, name))) {
                     throw new IllegalStateException("연결 설정을 덮어쓸 수 없다: 속성 " + name);
                 }
             }
@@ -82,8 +84,8 @@ public class RequiredLambdaPropertiesPostProcessor implements EnvironmentPostPro
 
     /**
      * 예외로 허용하는 두 값만 통과한다. 해석된 최종 값을 본다.
-     * flyway.enabled=false(lambda 설정), driver-class-name=org.postgresql.Driver(공통 설정의 기본값).
-     * 그 밖의 드라이버·데이터소스 종류·Flyway·Hibernate 연결 설정은 거절한다.
+     * flyway.enabled=false(lambda 설정), driver-class-name=org.postgresql.Driver(공통 설정의 기본값),
+     * JPA 기본값(dialect, default_batch_fetch_size: yml에 묶인 이름). 그 밖의 드라이버·데이터소스 종류·Flyway·Hibernate 연결 설정은 거절한다.
      */
     private static boolean isAllowedConnectionSetting(ConfigurableEnvironment environment, String name) {
         String normalized = name.toLowerCase(java.util.Locale.ROOT).replaceAll("[-_.\\[\\]]", "");
@@ -93,7 +95,7 @@ public class RequiredLambdaPropertiesPostProcessor implements EnvironmentPostPro
         if (normalized.equals("springdatasourcedriverclassname")) {
             return "org.postgresql.Driver".equals(environment.getProperty("spring.datasource.driver-class-name"));
         }
-        return false;
+        return DatasourceGuard.isAllowedJpaDefault(name);
     }
 
     /** 주소를 검사하고 verify-full·고정 CA를 확정한 값을 최우선 소스로 넣는다. */
