@@ -111,4 +111,73 @@ class RequiredLambdaPropertiesPostProcessorTest {
                 .hasMessageContaining("spring.datasource.url")
                 .hasMessageNotContaining("require");
     }
+
+    /* RPL-636 보강(F1·F2): 드라이버·데이터소스 종류와 Flyway 별도 연결을 거절하고, 주소의 치환 문자를 거절한다. */
+
+    @Test
+    void datasourceTypeOverrideIsRejected() {
+        MockEnvironment env = complete();
+        first(env, "lambdaTestType", Map.of("spring.datasource.type",
+                "org.springframework.jdbc.datasource.SimpleDriverDataSource"));
+        assertThatThrownBy(() -> RequiredLambdaPropertiesPostProcessor.check(env))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("spring.datasource.type");
+    }
+
+    @Test
+    void driverClassNameOverrideIsRejected() {
+        MockEnvironment env = complete();
+        first(env, "lambdaTestDriver", Map.of("spring.datasource.driver-class-name", "org.example.Driver"));
+        assertThatThrownBy(() -> RequiredLambdaPropertiesPostProcessor.check(env))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("spring.datasource.driver-class-name");
+    }
+
+    @Test
+    void flywayOwnConnectionIsRejected() {
+        MockEnvironment env = complete();
+        first(env, "lambdaTestFlyway", Map.of("spring.flyway.enabled", "true",
+                "spring.flyway.url", "jdbc:postgresql://other.example.internal:5432/carelog?sslmode=disable"));
+        assertThatThrownBy(() -> RequiredLambdaPropertiesPostProcessor.check(env))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("spring.flyway");
+    }
+
+    @Test
+    void placeholderMarkerInUrlIsRejected() {
+        MockEnvironment env = new MockEnvironment();
+        first(env, ProtectedValueEnvironmentPostProcessor.SOURCE_NAME, Map.of(
+                "gateway.internal-secret", SECRET_VALUE,
+                "jwt.secret-key", SECRET_VALUE,
+                "spring.datasource.password", SECRET_VALUE));
+        first(env, "lambdaTestUrl", Map.of("spring.datasource.url", BASE_URL + "?x=${X}"));
+        assertThatThrownBy(() -> RequiredLambdaPropertiesPostProcessor.check(env))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("spring.datasource.url")
+                .hasMessageNotContaining("${X}");
+    }
+
+    @Test
+    void escapedPlaceholderInUrlIsRejectedAfterSpringUnescapesIt() {
+        MockEnvironment env = new MockEnvironment();
+        first(env, ProtectedValueEnvironmentPostProcessor.SOURCE_NAME, Map.of(
+                "gateway.internal-secret", SECRET_VALUE,
+                "jwt.secret-key", SECRET_VALUE,
+                "spring.datasource.password", SECRET_VALUE));
+        // 이스케이프된 형태: 읽을 때 \ 가 사라져 ${X}가 된다.
+        first(env, "lambdaTestUrl", Map.of("spring.datasource.url", BASE_URL + "?x=\\${X}"));
+        assertThatThrownBy(() -> RequiredLambdaPropertiesPostProcessor.check(env))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("spring.datasource.url")
+                .hasMessageNotContaining("${X}");
+    }
+
+    @Test
+    void flywayEnabledTrueFromAnySourceIsRejectedEvenAloneWithoutUrl() {
+        MockEnvironment env = complete();
+        first(env, "lambdaTestFlywayOn", Map.of("spring.flyway.enabled", "true"));
+        assertThatThrownBy(() -> RequiredLambdaPropertiesPostProcessor.check(env))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("spring.flyway.enabled");
+    }
 }
