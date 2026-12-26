@@ -21,7 +21,8 @@ import java.util.regex.Pattern;
  * <p>입력: 환경 변수 {@value #REFS_VARIABLE}의 JSON 객체. 키는 Spring 속성 이름, 값은 참조다.
  * <ul>
  *   <li>Secrets Manager: {@code <ARN>} 또는 {@code <ARN>#<JSON 키>}</li>
- *   <li>SSM Parameter Store: {@code arn:aws:ssm:<리전>:<계정 12자리>:parameter/ranikun/<env>/<service>/<key>}.
+ *   <li>SSM Parameter Store: {@code arn:aws:ssm:<리전>:<계정 12자리>:parameter/ranikun/<env>/carelog/<key>}.
+ *       리전은 실행 리전(AWS_REGION)과 같아야 하고, 서비스 경로는 carelog여야 한다(RPL-638).
  *       {@code #key}는 허용하지 않는다. 값 하나당 파라미터 하나다.</li>
  * </ul>
  *
@@ -50,6 +51,8 @@ final class ProtectedValueLoader {
             "^arn:aws:ssm:([a-z0-9-]+):([0-9]{12}):parameter/(ranikun/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$");
 
     private static final String SSM_PREFIX = "arn:aws:ssm:";
+    /** 이 Lambda가 읽는 SSM 서비스 경로(ranikun/<env>/carelog/<key>). */
+    static final String SSM_SERVICE = "carelog";
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final ObjectMapper STRICT_MAPPER = new ObjectMapper()
             .configure(JsonParser.Feature.STRICT_DUPLICATE_DETECTION, true);
@@ -82,17 +85,20 @@ final class ProtectedValueLoader {
     private final SecretFetcher fetcher;
     private final ParameterFetcher parameters;
     private final Duration budget;
+    /** 실행 리전(AWS_REGION). SSM 참조의 리전은 이것과 같아야 한다. null이면 SSM 참조를 거절한다. */
+    private final String runRegion;
 
     ProtectedValueLoader(SecretFetcher fetcher, Duration budget) {
         this(fetcher, (region, names, timeout) -> {
             throw new IllegalStateException("SSM 조회 경계가 없다");
-        }, budget);
+        }, budget, null);
     }
 
-    ProtectedValueLoader(SecretFetcher fetcher, ParameterFetcher parameters, Duration budget) {
+    ProtectedValueLoader(SecretFetcher fetcher, ParameterFetcher parameters, Duration budget, String runRegion) {
         this.fetcher = fetcher;
         this.parameters = parameters;
         this.budget = budget;
+        this.runRegion = runRegion;
     }
 
     /** 속성 이름 → 값. 입력이 비어 있으면 빈 맵이다. */
@@ -234,11 +240,25 @@ final class ProtectedValueLoader {
     private record ParsedRef(String name, String arn, String key, SsmRef ssm) {
     }
 
-    private static ParsedRef parseRef(String name, String raw) {
+    private ParsedRef parseRef(String name, String raw) {
+        // 연결 설정 이름은 비밀 참조로도 넣을 수 없다. 값과 무관하게 속성 이름만 남긴다(RPL-638).
+        if (DatasourceGuard.isForbiddenPropertyName(name)) {
+            throw new IllegalStateException("비밀 참조로 쓸 수 없는 속성이다: 속성 " + name);
+        }
         if (raw.startsWith(SSM_PREFIX)) {
             Matcher m = SSM_ARN.matcher(raw);
             if (!m.matches()) {
                 throw new IllegalStateException("SSM 파라미터 ARN 형식이 잘못되었다: 속성 " + name);
+            }
+            // 리전은 실행 리전과 같아야 하고, 서비스 경로는 carelog여야 한다. 둘 다 호출 전에 거절한다(RPL-638).
+            if (runRegion == null || runRegion.isBlank()) {
+                throw new IllegalStateException("실행 리전을 알 수 없어 SSM 참조를 검사할 수 없다: 속성 " + name);
+            }
+            if (!runRegion.equals(m.group(1))) {
+                throw new IllegalStateException("SSM 파라미터 리전이 실행 리전과 다르다: 속성 " + name);
+            }
+            if (!SSM_SERVICE.equals(m.group(3).split("/")[2])) {
+                throw new IllegalStateException("SSM 파라미터 서비스 경로가 carelog가 아니다: 속성 " + name);
             }
             return new ParsedRef(name, raw, null, new SsmRef(m.group(1)));
         }

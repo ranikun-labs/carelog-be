@@ -56,8 +56,8 @@ class LambdaPlaceholderStartupTest {
             default -> throw new IllegalStateException("unexpected test reference");
         };
         // application.yml(validate)보다 우선해야 하므로 기본 속성이 아니라 시스템 속성으로 넣는다.
+        // spring.jpa.properties.* 는 Lambda에서 거절되므로 여기서 넣지 않는다(RPL-638). 기동 때 DB 접속은 실패해도 Hibernate가 기록만 하고 넘어간다.
         System.setProperty("spring.jpa.hibernate.ddl-auto", "none");
-        System.setProperty("spring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access", "false");
     }
 
     @Test
