@@ -1,13 +1,8 @@
 name: Carelog migration PR checks
 
+# RPL-672: PR 트리거와 paths 필터는 제거했다. pr-required.yml이 변경 분류 뒤에 workflow_call로 호출한다.
 on:
-  pull_request:
-    branches: [dev]
-    paths:
-      - carelog-be/src/main/resources/db/migration/**
-      - scripts/ci/check-migrations.sh
-      - scripts/ci/test-check-migrations.sh
-      - .github/workflows/migration-pr-checks.yml
+  workflow_call:
 
 permissions:
   contents: read

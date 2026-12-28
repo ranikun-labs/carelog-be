@@ -1,18 +1,8 @@
 name: RPL-64 Carelog Customer API database integration
 
+# RPL-672: PR 트리거와 paths 필터는 제거했다. pr-required.yml이 변경 분류 뒤에 workflow_call로 호출한다.
 on:
-  pull_request:
-    branches:
-      - dev
-    paths:
-      - .github/workflows/rpl64-customer-api-integration.yml
-      - carelog-be/src/main/**
-      - carelog-be/src/test/**
-      - carelog-be/build.gradle
-      - build.gradle
-      - gradle/**
-      - gradlew
-      - settings.gradle
+  workflow_call:
   push:
     branches:
       - codex/rpl64-carelog-be-api-integration-20261030

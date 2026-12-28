@@ -1,0 +1,95 @@
+name: Carelog PR required checks
+
+# 항상 실행되는 판정 workflow(RPL-672). paths 필터를 쓰지 않는다.
+# 변경 파일을 보고 문서만 바뀐 PR은 검사를 건너뛰고, 그 밖의 PR은 기존 검사를 모두 실행한다.
+# 필수 등록 대상 check 이름은 carelog-required 하나다. 계약·등록 순서는 docs/operations/pr-required-check.md 참고.
+# 검사 정의(판정 스크립트·기존 세 workflow)는 PR head에서 읽는다. 바꾸는 PR은 신뢰 루트 변경으로 Owner 확인 대상이다.
+
+on:
+  pull_request:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+# 같은 PR에 새 커밋이 오면 옛 실행을 취소한다. 취소된 실행의 집계는 성공이 아니다.
+concurrency:
+  group: carelog-pr-required-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  classify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      run_checks: ${{ steps.classify.outputs.run_checks }}
+    steps:
+      - name: Check out exact PR source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source SHA
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Self-test classifier
+        run: bash scripts/ci/test-classify-pr-changes.sh
+      - name: Classify PR changes
+        id: classify
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/ci/classify-pr-changes.sh "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+  product-test:
+    needs: classify
+    if: needs.classify.outputs.run_checks == 'true'
+    uses: ./.github/workflows/dev-release-pr-ci.yml
+
+  migration-checks:
+    needs: classify
+    if: needs.classify.outputs.run_checks == 'true'
+    uses: ./.github/workflows/migration-pr-checks.yml
+
+  customer-api:
+    needs: classify
+    if: needs.classify.outputs.run_checks == 'true'
+    # rpl64 workflow는 packages:read(FE 패키지 설치)와 기존 FE App 토큰 secret을 쓴다.
+    # 호출한 job의 권한·secret 범위만 넓히며, 이 판정 workflow의 다른 단계는 secret을 읽지 않는다.
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/rpl64-customer-api-integration.yml
+    secrets: inherit
+
+  carelog-required:
+    if: always()
+    needs: [classify, product-test, migration-checks, customer-api]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out exact PR source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify source SHA
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Self-test aggregator
+        run: bash scripts/ci/test-aggregate-required-checks.sh
+      - name: Aggregate required checks
+        env:
+          CLASSIFY_RESULT: ${{ needs.classify.result }}
+          RUN_CHECKS: ${{ needs.classify.outputs.run_checks }}
+          PRODUCT_TEST_RESULT: ${{ needs.product-test.result }}
+          MIGRATION_CHECKS_RESULT: ${{ needs.migration-checks.result }}
+          CUSTOMER_API_RESULT: ${{ needs.customer-api.result }}
+        run: |
+          bash scripts/ci/aggregate-required-checks.sh "$CLASSIFY_RESULT" "$RUN_CHECKS" \
+            "product-test=$PRODUCT_TEST_RESULT" \
+            "migration-checks=$MIGRATION_CHECKS_RESULT" \
+            "customer-api=$CUSTOMER_API_RESULT"
