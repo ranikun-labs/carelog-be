@@ -212,14 +212,68 @@ class OutcomeTest(unittest.TestCase):
     def test_unknown_plan_result_fails(self):
         self.assertFalse(plan.outcome("", "success", "live", "true")[0])
 
+    def test_dormant_and_woken_wording_says_registered_not_confirmed(self):
+        for mode in ("dormant", "woken"):
+            with self.subTest(mode=mode):
+                ok, message = plan.outcome("true", "success", mode, "true")
+                self.assertTrue(ok)
+                self.assertIn("등록됨, 기동은 확인 안 됨", message)
+        ok, message = plan.outcome("true", "success", "live", "true")
+        self.assertIn("배포 확인됨", message)
+
+    def test_skipped_run_passes_when_newer_commit_processed(self):
+        ok, message = plan.outcome("true", "success", "skipped", "true", newer_processed=True)
+        self.assertTrue(ok)
+        self.assertIn("더 새 커밋이 처리함", message)
+
+    def test_skipped_run_fails_when_newer_commit_unknown(self):
+        self.assertFalse(plan.outcome("true", "success", "skipped", "true", newer_processed=False)[0])
+
+    def test_test_and_migrate_failures_name_the_stage(self):
+        ok, message = plan.outcome("true", "skipped", "", "true", test_result="failure")
+        self.assertFalse(ok)
+        self.assertIn("test 단계", message)
+        ok, message = plan.outcome("true", "skipped", "", "true", test_result="success", migrate_result="failure")
+        self.assertFalse(ok)
+        self.assertIn("migrate 단계", message)
+
+
+class NewerCommitTest(unittest.TestCase):
+    SHA = "a" * 40
+
+    def test_descendant_tip_counts_as_processed(self):
+        api = lambda repo, sha: ("b" * 40, "ahead")
+        self.assertTrue(plan.newer_commit_processed("o/r", self.SHA, api=api))
+
+    def test_same_tip_or_behind_does_not_count(self):
+        self.assertFalse(plan.newer_commit_processed("o/r", self.SHA, api=lambda r, s: (self.SHA, "identical")))
+        self.assertFalse(plan.newer_commit_processed("o/r", self.SHA, api=lambda r, s: ("b" * 40, "diverged")))
+
+    def test_lookup_failure_is_not_processed(self):
+        def broken(repo, sha):
+            raise RuntimeError("api down")
+        self.assertFalse(plan.newer_commit_processed("o/r", self.SHA, api=broken))
+
+    def test_missing_repo_or_bad_sha_is_not_processed(self):
+        self.assertFalse(plan.newer_commit_processed("", self.SHA))
+        self.assertFalse(plan.newer_commit_processed("o/r", "not-a-sha"))
+
+
     def test_cli_exit_code_follows_outcome(self):
         import subprocess as sp
         script = os.path.join(ROOT, "scripts", "dev_release_plan.py")
-        base = dict(os.environ, RELEASE_RESULT="success", DEPLOY_MODE="skipped", DEPLOY_ENABLED="true", PLAN_DEPLOY="true")
+        base = dict(os.environ, RELEASE_RESULT="success", DEPLOY_MODE="skipped", DEPLOY_ENABLED="true", PLAN_DEPLOY="true",
+                    GITHUB_REPOSITORY="", GITHUB_SHA="", GITHUB_STEP_SUMMARY="")
         failed = sp.run([sys.executable, script, "outcome"], env=base, capture_output=True, text=True)
         self.assertEqual(failed.returncode, 1)
         passed = sp.run([sys.executable, script, "outcome"], env=dict(base, DEPLOY_MODE="live"), capture_output=True, text=True)
         self.assertEqual(passed.returncode, 0)
+        self.assertIn("::error title=Carelog DEV deploy failed::", failed.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = os.path.join(tmp, "summary.md")
+            sp.run([sys.executable, script, "outcome"], env=dict(base, GITHUB_STEP_SUMMARY=summary), capture_output=True, text=True)
+            with open(summary, encoding="utf-8") as handle:
+                self.assertIn("❌", handle.read())
 
 
 class OutcomeWorkflowContractTest(unittest.TestCase):
@@ -228,10 +282,14 @@ class OutcomeWorkflowContractTest(unittest.TestCase):
             self.text = handle.read()
 
     def test_outcome_job_reads_real_results_and_runs_always(self):
-        self.assertRegex(self.text, r"\n  deploy-outcome:\n    name: Carelog DEV deploy outcome\n    needs: \[plan, release\]")
+        self.assertRegex(self.text, r"\n  deploy-outcome:\n    name: Carelog DEV deploy outcome\n    needs: \[plan, test, migrate-run, release\]")
         self.assertIn("if: ${{ always() &&", self.text)
         self.assertIn("run: python3 scripts/dev_release_plan.py outcome", self.text)
         self.assertIn("DEPLOY_MODE: ${{ needs.release.outputs.deploy_mode }}", self.text)
+
+    def test_doc_explains_the_outcome_job(self):
+        with open(os.path.join(ROOT, ".github", "DEV_RELEASE.md"), encoding="utf-8") as handle:
+            self.assertIn("배포 결과 확인", handle.read())
 
     def test_shared_pin_still_unchanged_for_outcome_job(self):
         self.assertIn(SHARED_PIN, self.text)

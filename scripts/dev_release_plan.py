@@ -29,6 +29,7 @@ Run the self-test with: python3 scripts/tests/test_dev_release_plan.py
 """
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -119,37 +120,84 @@ def last_success_sha(repo):
     )
 
 
-def outcome(plan_deploy, release_result, deploy_mode, deploy_enabled):
+def outcome(plan_deploy, release_result, deploy_mode, deploy_enabled, test_result="", migrate_result="",
+            newer_processed=False):
     """Return (ok: bool, message: str) for the Carelog DEV deploy outcome job (RPL-249 follow-up).
 
-    Intentional no-deploy is a pass: docs-only change (plan said no) or a manual run with deploy_enabled=false.
+    Intentional no-deploy passes: docs-only change (plan said no) or a manual run with deploy_enabled=false.
     The shared workflow reports success even when it skipped the deploy, so the release result alone is not proof.
-    Any doubt is a failure: an unknown plan result, a skipped or failed release, an empty or unknown deploy_mode.
+    skipped passes only when newer_processed is True (dev moved on to a descendant commit that runs its own check).
+    Any doubt fails: unknown plan result, failed or skipped stages, empty or unknown deploy_mode, lookup failure.
     """
     if plan_deploy == "false":
         return True, "docs-only change: DEV deploy intentionally not run (배포 안 함, 정상)"
     if plan_deploy != "true":
-        return False, "plan result unknown (배포 확인 안 됨)"
+        return False, "계획 결과를 알 수 없음 (배포 확인 안 됨)"
+    if test_result and test_result != "success":
+        return False, f"test 단계 {test_result} (배포 전 중단)"
+    if migrate_result in ("failure", "cancelled"):
+        return False, f"migrate 단계 {migrate_result} (DB 마이그레이션 실패, 배포 안 됨)"
     if release_result in ("failure", "cancelled"):
-        return False, f"release {release_result} (배포 실패)"
+        return False, f"release 단계 {release_result} (배포 실패)"
     if release_result != "success":
-        return False, f"release did not run ({release_result or 'empty'}) (배포 확인 안 됨)"
-    if deploy_mode in ("live", "dormant", "woken"):
-        return True, f"deploy_mode={deploy_mode} (배포 확인 또는 등록됨)"
+        return False, f"release 단계가 실행되지 않음 ({release_result or 'empty'}) (배포 확인 안 됨)"
+    if deploy_mode == "live":
+        return True, "배포 확인됨 (deploy_mode=live)"
+    if deploy_mode in ("dormant", "woken"):
+        return True, f"등록됨, 기동은 확인 안 됨 (deploy_mode={deploy_mode})"
     if deploy_mode == "skipped":
-        return False, "deploy_mode=skipped: 배포 안 됨 (DB 변경 대기 또는 더 최신 커밋에 밀림)"
+        if newer_processed:
+            return True, ("더 새 커밋이 처리함 (이 실행은 배포 안 됨). 같은 DB 대기가 남아 있으면 "
+                          "dev 최신 실행이 실패로 표시된다")
+        return False, "배포 안 됨 (DB 변경 대기 또는 확인 안 되는 이유로 건너뜀)"
     if deploy_mode in ("", None) and deploy_enabled != "true":
         return True, "manual run with deploy_enabled=false: DEV deploy intentionally not run (배포 안 함, 정상)"
-    return False, f"deploy_mode empty or unknown ({deploy_mode or 'empty'}): 배포 확인 안 됨"
+    return False, f"배포 상태 값이 비었거나 알 수 없음 ({deploy_mode or 'empty'}): 배포 확인 안 됨"
+
+
+def newer_commit_processed(repo, sha, api=None):
+    """True only when dev's tip is a proper descendant of sha (a newer commit exists and contains sha).
+
+    Any lookup error returns False, so the run stays failed (fail-safe). Read-only: contents read.
+    """
+    if not repo or not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+        return False
+    try:
+        if api is None:
+            tip = gh_json(f"repos/{repo}/git/ref/heads/dev")["object"]["sha"]
+            status = gh_json(f"repos/{repo}/compare/{sha}...{tip}")["status"]
+        else:
+            tip, status = api(repo, sha)
+    except Exception:
+        return False
+    return tip != sha and status == "ahead"
+
+
+def report(ok, message):
+    """Print the result, a ::error annotation on failure, and a line in the job summary when available."""
+    if ok:
+        print("PASS: " + message)
+    else:
+        print(f"::error title=Carelog DEV deploy failed::{message}")
+        print("FAIL: " + message)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as handle:
+            handle.write(("✅ " if ok else "❌ ") + message + "\n")
 
 
 def main():
     if sys.argv[1:] == ["outcome"]:
+        env = os.environ
+        deploy_mode = env.get("DEPLOY_MODE", "")
+        newer = False
+        if env.get("PLAN_DEPLOY") == "true" and env.get("RELEASE_RESULT") == "success" and deploy_mode == "skipped":
+            newer = newer_commit_processed(env.get("GITHUB_REPOSITORY", ""), env.get("GITHUB_SHA", ""))
         ok, message = outcome(
-            os.environ.get("PLAN_DEPLOY", ""), os.environ.get("RELEASE_RESULT", ""),
-            os.environ.get("DEPLOY_MODE", ""), os.environ.get("DEPLOY_ENABLED", ""),
+            env.get("PLAN_DEPLOY", ""), env.get("RELEASE_RESULT", ""), deploy_mode, env.get("DEPLOY_ENABLED", ""),
+            env.get("TEST_RESULT", ""), env.get("MIGRATE_RESULT", ""), newer,
         )
-        print(("PASS: " if ok else "FAIL: ") + message)
+        report(ok, message)
         return 0 if ok else 1
     event = os.environ.get("GITHUB_EVENT_NAME", "")
     head = os.environ.get("GITHUB_SHA", "")

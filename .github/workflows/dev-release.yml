@@ -332,7 +332,7 @@ jobs:
   # no-deploy (docs-only change, manual run with deploy_enabled=false) passes. Keep the decision in scripts/dev_release_plan.py.
   deploy-outcome:
     name: Carelog DEV deploy outcome
-    needs: [plan, release]
+    needs: [plan, test, migrate-run, release]
     if: ${{ always() && github.repository == 'ranikun-labs/carelog-be' && github.ref == 'refs/heads/dev' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -350,4 +350,9 @@ jobs:
           RELEASE_RESULT: ${{ needs.release.result }}
           DEPLOY_MODE: ${{ needs.release.outputs.deploy_mode }}
           DEPLOY_ENABLED: ${{ github.event_name == 'push' || inputs.deploy_enabled }}
+          TEST_RESULT: ${{ needs.test.result }}
+          MIGRATE_RESULT: ${{ needs.migrate-run.result }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
         run: python3 scripts/dev_release_plan.py outcome
