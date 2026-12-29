@@ -81,3 +81,9 @@
 ## 기타
 
 Terraform으로 관리되는 GitHub environment, access control, OIDC role, AWS 리소스는 이 파일로 만들거나 승인되지 않는다. 릴리즈가 성공했다고 제품 여정이 검증된 것은 아니다.
+
+## 배포 결과 확인 (deploy-outcome)
+
+- 공용 배포 워크플로는 DB 변경 대기로 건너뛰어도 성공으로 끝난다. `배포 결과 확인` 작업이 실제 결과를 읽어 막힌 실행을 실패로 표시한다.
+- 실패 메시지는 실행 요약과 `::error`에 남는다. test, migrate, release 중 어느 단계인지 적는다.
+- 실패했을 때: DB 변경 대기면 마이그레이션을 먼저 적용하고 Owner에게 DB 적용 SHA 갱신을 요청한다. test나 migrate 실패면 해당 단계 로그를 확인한다.
