@@ -43,12 +43,40 @@ jobs:
       - name: Run Carelog backend tests
         run: ./gradlew :carelog-be:test --no-daemon --stacktrace --console=plain
 
+  # RPL-249: skip the DEV chain (migrate, release) when every change since the last recorded Carelog deploy is docs-only.
+  # Read-only: lists earlier runs of this workflow. Fail-safe: any doubt deploys (scripts/dev_release_plan.py).
+  # Keep the record job name in sync with RECORD_JOB_NAME in scripts/dev_release_plan.py (contract test checks it).
+  plan:
+    name: Plan Carelog DEV release
+    if: ${{ github.repository == 'ranikun-labs/carelog-be' && github.ref == 'refs/heads/dev' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      deploy: ${{ steps.decide.outputs.deploy }}
+    steps:
+      - name: Check out exact release source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Decide whether the DEV chain deploys
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python3 scripts/dev_release_plan.py
+
   # RPL-387: DEV migrations run before publish/deploy. migrate-build only pushes the per-commit Flyway image (publish env);
   # it has no DB or SSM access. migrate-run (deploy env) decides pending from the SSM applied SHA, takes a snapshot,
   # runs migrate then validate as ECS one-off tasks, and records this commit in SSM only after validate passes. Fail-closed.
   migrate-build:
-    if: ${{ (github.event_name == 'push' || inputs.deploy_enabled) && github.repository == 'ranikun-labs/carelog-be' && github.ref == 'refs/heads/dev' }}
-    needs: test
+    if: ${{ needs.plan.outputs.deploy == 'true' && (github.event_name == 'push' || inputs.deploy_enabled) && github.repository == 'ranikun-labs/carelog-be' && github.ref == 'refs/heads/dev' }}
+    needs: [test, plan]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: dev-carelog-publish
@@ -92,8 +120,8 @@ jobs:
           echo "image=$registry/$REPOSITORY@$digest" >> "$GITHUB_OUTPUT"
 
   migrate-run:
-    if: ${{ (github.event_name == 'push' || inputs.deploy_enabled) && github.repository == 'ranikun-labs/carelog-be' && github.ref == 'refs/heads/dev' }}
-    needs: [test, migrate-build]
+    if: ${{ needs.plan.outputs.deploy == 'true' && (github.event_name == 'push' || inputs.deploy_enabled) && github.repository == 'ranikun-labs/carelog-be' && github.ref == 'refs/heads/dev' }}
+    needs: [test, plan, migrate-build]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: dev-carelog-deploy
@@ -256,9 +284,9 @@ jobs:
           echo "Recorded validated SHA $GITHUB_SHA in $DB_APPLIED_SHA_PARAM"
 
   release:
-    needs: [test, migrate-run]
-    # Fail-closed: publish runs only if the migration gate passed, or when no migration is requested (publish-only).
-    if: ${{ !cancelled() && needs.test.result == 'success' && (!(github.event_name == 'push' || inputs.deploy_enabled) || needs.migrate-run.result == 'success') }}
+    needs: [test, plan, migrate-run]
+    # Fail-closed: publish runs only if the plan says deploy and the migration gate passed (or publish-only on manual runs).
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.plan.outputs.deploy == 'true' && (!(github.event_name == 'push' || inputs.deploy_enabled) || needs.migrate-run.result == 'success') }}
     permissions:
       contents: read
       id-token: write
@@ -277,3 +305,24 @@ jobs:
       db_applied_sha_ssm_parameter: /ranikun/dev/carelog/db-applied-sha
       # Repo-root paths of Carelog Flyway migrations (Dockerfile context is the repo root).
       migration_path_regex: '^carelog-be/src/main/resources/db/migration/'
+
+  # Baseline for the skip rule (RPL-249). Runs only when the shared release job really deployed (live, dormant or woken).
+  # A skipped or blocked release records nothing, so the baseline stays at the last real deploy.
+  record-carelog:
+    name: Record Carelog DEV deploy
+    needs: [release]
+    if: ${{ needs.release.result == 'success' && (needs.release.outputs.deploy_mode == 'live' || needs.release.outputs.deploy_mode == 'dormant' || needs.release.outputs.deploy_mode == 'woken') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Record the deployed mode
+        env:
+          DEPLOY_MODE: ${{ needs.release.outputs.deploy_mode }}
+        run: |
+          case "$DEPLOY_MODE" in
+            live) echo "Carelog 배포 확인됨 (deploy_mode=live)." ;;
+            dormant) echo "Carelog 새 리비전만 등록됨 (deploy_mode=dormant): 실행 확인 안 됨, 다음 기동 때 반영." ;;
+            woken) echo "Carelog 깨움 후 미검증 (deploy_mode=woken): 공유 워크플로가 실행 여부를 확인하지 않음." ;;
+          esac
