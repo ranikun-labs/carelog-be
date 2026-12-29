@@ -176,5 +176,67 @@ class WorkflowContractTest(unittest.TestCase):
         self.assertIn("python3 scripts/tests/test_dev_release_plan.py", self.pr_ci)
 
 
+class OutcomeTest(unittest.TestCase):
+    """RPL-249 follow-up: a run shows success only for a real deploy or an intentional no-deploy."""
+
+    def test_docs_only_is_intentional_pass(self):
+        ok, _ = plan.outcome("false", "skipped", "", "true")
+        self.assertTrue(ok)
+
+    def test_live_dormant_woken_pass(self):
+        for mode in ("live", "dormant", "woken"):
+            with self.subTest(mode=mode):
+                self.assertTrue(plan.outcome("true", "success", mode, "true")[0])
+
+    def test_skipped_mode_fails_as_db_wait(self):
+        ok, message = plan.outcome("true", "success", "skipped", "true")
+        self.assertFalse(ok)
+        self.assertIn("배포 안 됨", message)
+
+    def test_empty_or_unknown_mode_fails(self):
+        for mode in ("", "weird"):
+            with self.subTest(mode=mode):
+                ok, message = plan.outcome("true", "success", mode, "true")
+                self.assertFalse(ok)
+                self.assertIn("배포 확인 안 됨", message)
+
+    def test_release_failure_or_skip_fails(self):
+        self.assertFalse(plan.outcome("true", "failure", "", "true")[0])
+        self.assertFalse(plan.outcome("true", "cancelled", "", "true")[0])
+        self.assertFalse(plan.outcome("true", "skipped", "", "true")[0])
+
+    def test_manual_run_without_deploy_is_intentional_pass(self):
+        ok, _ = plan.outcome("true", "success", "", "false")
+        self.assertTrue(ok)
+
+    def test_unknown_plan_result_fails(self):
+        self.assertFalse(plan.outcome("", "success", "live", "true")[0])
+
+    def test_cli_exit_code_follows_outcome(self):
+        import subprocess as sp
+        script = os.path.join(ROOT, "scripts", "dev_release_plan.py")
+        base = dict(os.environ, RELEASE_RESULT="success", DEPLOY_MODE="skipped", DEPLOY_ENABLED="true", PLAN_DEPLOY="true")
+        failed = sp.run([sys.executable, script, "outcome"], env=base, capture_output=True, text=True)
+        self.assertEqual(failed.returncode, 1)
+        passed = sp.run([sys.executable, script, "outcome"], env=dict(base, DEPLOY_MODE="live"), capture_output=True, text=True)
+        self.assertEqual(passed.returncode, 0)
+
+
+class OutcomeWorkflowContractTest(unittest.TestCase):
+    def setUp(self):
+        with open(WORKFLOW, encoding="utf-8") as handle:
+            self.text = handle.read()
+
+    def test_outcome_job_reads_real_results_and_runs_always(self):
+        self.assertRegex(self.text, r"\n  deploy-outcome:\n    name: Carelog DEV deploy outcome\n    needs: \[plan, release\]")
+        self.assertIn("if: ${{ always() &&", self.text)
+        self.assertIn("run: python3 scripts/dev_release_plan.py outcome", self.text)
+        self.assertIn("DEPLOY_MODE: ${{ needs.release.outputs.deploy_mode }}", self.text)
+
+    def test_shared_pin_still_unchanged_for_outcome_job(self):
+        self.assertIn(SHARED_PIN, self.text)
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -22,6 +22,9 @@ The changed paths are every commit in baseline..head, not only the start-to-end 
 change that was reverted inside the range, so a deploy that must happen would be skipped (see RPL-249 review M1).
 `-m` lists the paths of merge commits against each parent.
 
+Deploy outcome (RPL-249 follow-up): python3 scripts/dev_release_plan.py outcome, env PLAN_DEPLOY, RELEASE_RESULT,
+DEPLOY_MODE, DEPLOY_ENABLED. Exit 1 means the run must show as failed.
+
 Run the self-test with: python3 scripts/tests/test_dev_release_plan.py
 """
 import json
@@ -116,7 +119,38 @@ def last_success_sha(repo):
     )
 
 
+def outcome(plan_deploy, release_result, deploy_mode, deploy_enabled):
+    """Return (ok: bool, message: str) for the Carelog DEV deploy outcome job (RPL-249 follow-up).
+
+    Intentional no-deploy is a pass: docs-only change (plan said no) or a manual run with deploy_enabled=false.
+    The shared workflow reports success even when it skipped the deploy, so the release result alone is not proof.
+    Any doubt is a failure: an unknown plan result, a skipped or failed release, an empty or unknown deploy_mode.
+    """
+    if plan_deploy == "false":
+        return True, "docs-only change: DEV deploy intentionally not run (배포 안 함, 정상)"
+    if plan_deploy != "true":
+        return False, "plan result unknown (배포 확인 안 됨)"
+    if release_result in ("failure", "cancelled"):
+        return False, f"release {release_result} (배포 실패)"
+    if release_result != "success":
+        return False, f"release did not run ({release_result or 'empty'}) (배포 확인 안 됨)"
+    if deploy_mode in ("live", "dormant", "woken"):
+        return True, f"deploy_mode={deploy_mode} (배포 확인 또는 등록됨)"
+    if deploy_mode == "skipped":
+        return False, "deploy_mode=skipped: 배포 안 됨 (DB 변경 대기 또는 더 최신 커밋에 밀림)"
+    if deploy_mode in ("", None) and deploy_enabled != "true":
+        return True, "manual run with deploy_enabled=false: DEV deploy intentionally not run (배포 안 함, 정상)"
+    return False, f"deploy_mode empty or unknown ({deploy_mode or 'empty'}): 배포 확인 안 됨"
+
+
 def main():
+    if sys.argv[1:] == ["outcome"]:
+        ok, message = outcome(
+            os.environ.get("PLAN_DEPLOY", ""), os.environ.get("RELEASE_RESULT", ""),
+            os.environ.get("DEPLOY_MODE", ""), os.environ.get("DEPLOY_ENABLED", ""),
+        )
+        print(("PASS: " if ok else "FAIL: ") + message)
+        return 0 if ok else 1
     event = os.environ.get("GITHUB_EVENT_NAME", "")
     head = os.environ.get("GITHUB_SHA", "")
     repo = os.environ.get("GITHUB_REPOSITORY", "")
