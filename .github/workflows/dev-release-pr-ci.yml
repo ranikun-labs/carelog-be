@@ -39,3 +39,6 @@ jobs:
           ./gradlew :carelog-be:lambdaZip --no-daemon --stacktrace --console=plain
           ls -l carelog-be/build/distributions/carelog-lambda.zip
           unzip -l carelog-be/build/distributions/carelog-lambda.zip | tail -1
+      # RPL-249: contract tests for the DEV skip rule (docs-only pushes skip the DEV chain). Stdlib only, no AWS access.
+      - name: Run DEV release plan contract tests (RPL-249)
+        run: python3 scripts/tests/test_dev_release_plan.py
