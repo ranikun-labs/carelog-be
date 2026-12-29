@@ -41,6 +41,17 @@ Jira: RPL-672
 4. 확인한 check 이름이 `carelog-required` 하나인지 확인한다. 이 이름만 필수로 등록한다.
 5. 등록은 Owner가 한다. 기존 개별 check 이름(`test` 등)을 필수로 등록하지 않는다.
 
+## 실제 실행 증거
+GitHub Actions API로 직접 확인한 값만 적는다. 추정은 쓰지 않는다.
+
+| 실행 | 대상 PR 변경 | head SHA | 판정·검사 결과 | 확인 |
+| --- | --- | --- | --- | --- |
+| 52247567285 (`Carelog PR required checks`, event `pull_request`) | 조건 파일 변경(`.github/workflows/**` 등, 제품 변경으로 분류) | `eae4194bfb01ea6a6a7829b9cc79cb14b3954d98` | 5개 작업 모두 success: `classify`, `product-test / test`, `migration-checks / migration-checks`, `customer-api / customer-api-testcontainers`, `carelog-required` | `gh api repos/ranikun-labs/carelog-be/actions/runs/52247567285` 및 `/jobs` |
+| 문서만 바꾼 PR | 아직 없음 | 아직 없음 | 아직 없음 | 아직 없음 |
+| 제품 코드 변경 PR | 아직 없음 | 아직 없음 | 아직 없음 | 아직 없음 |
+| 실패 PR (`carelog-required` failure 기대) | 아직 없음 | 아직 없음 | 아직 없음 | 아직 없음 |
+| 취소된 실행 | 아직 없음 | 아직 없음 | 아직 없음 | 아직 없음 |
+
 ## 되돌리기
 - 필수 등록을 해제하면 바로 원복된다.
 - workflow 원복: `pr-required.yml`을 제거하고 세 workflow의 `on:`을 이전 `pull_request` + `paths` 블록으로 되돌린다.
