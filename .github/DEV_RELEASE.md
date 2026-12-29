@@ -84,6 +84,6 @@ Terraform으로 관리되는 GitHub environment, access control, OIDC role, AWS 
 
 ## 배포 결과 확인 (deploy-outcome)
 
-- 공용 배포 워크플로는 DB 변경 대기로 건너뛰어도 성공으로 끝난다. `배포 결과 확인` 작업이 실제 결과를 읽어 막힌 실행을 실패로 표시한다.
+- 공용 배포 워크플로는 DB 변경 대기로 건너뛰어도 성공으로 끝난다. `Carelog DEV deploy outcome` 작업이 실제 결과를 읽어 막힌 실행을 실패로 표시한다.
 - 실패 메시지는 실행 요약과 `::error`에 남는다. test, migrate, release 중 어느 단계인지 적는다.
-- 실패했을 때: DB 변경 대기면 마이그레이션을 먼저 적용하고 Owner에게 DB 적용 SHA 갱신을 요청한다. test나 migrate 실패면 해당 단계 로그를 확인한다.
+- 실패했을 때: DB 변경 대기면 `migrate-run` 로그에서 적용과 SSM 기록이 끝났는지 확인하고, dev 최신 실행을 다시 돌린다. SSM 값을 손으로 바꾸지 않는다. 값이 잘못됐다고 확인되면 Owner가 위 'SSM 값이 틀렸거나 없을 때' 절을 따라 고친다. test나 migrate 실패면 해당 단계 로그를 확인한다.
