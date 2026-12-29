@@ -47,9 +47,9 @@ GitHub Actions API로 직접 확인한 값만 적는다. 추정은 쓰지 않는
 | 실행 | 대상 PR 변경 | head SHA | 판정·검사 결과 | 확인 |
 | --- | --- | --- | --- | --- |
 | 52247567285 (`Carelog PR required checks`, event `pull_request`) | 조건 파일 변경(`.github/workflows/**` 등, 제품 변경으로 분류) | `eae4194bfb01ea6a6a7829b9cc79cb14b3954d98` | 5개 작업 모두 success: `classify`, `product-test / test`, `migration-checks / migration-checks`, `customer-api / customer-api-testcontainers`, `carelog-required` | `gh api repos/ranikun-labs/carelog-be/actions/runs/52247567285` 및 `/jobs` |
-| 문서만 바꾼 PR | 아직 없음 | 아직 없음 | 아직 없음 | 아직 없음 |
+| 52421292093 (PR 124, event `pull_request`) | 문서만 변경(`docs/operations/pr-required-check.md`) | `5b402d907b884c3eb7f0dc546d7169edbafc2970` | `classify`와 `carelog-required` success, `product-test`·`migration-checks`·`customer-api` skipped | `gh api repos/ranikun-labs/carelog-be/actions/runs/52421292093` 및 `/jobs` |
+| 52421294683 (PR 125, 병합하지 않고 닫음, event `pull_request`) | 항상 실패하는 시험 파일 추가(제품 변경으로 분류) | `1111ce7505e2ac00dc4eadc38dae52c009dc6cd0` | `classify`와 `migration-checks / migration-checks` success, `product-test / test`와 `customer-api / customer-api-testcontainers` failure, `carelog-required` failure | `gh api repos/ranikun-labs/carelog-be/actions/runs/52421294683` 및 `/jobs` |
 | 제품 코드 변경 PR | 아직 없음 | 아직 없음 | 아직 없음 | 아직 없음 |
-| 실패 PR (`carelog-required` failure 기대) | 아직 없음 | 아직 없음 | 아직 없음 | 아직 없음 |
 | 취소된 실행 | 아직 없음 | 아직 없음 | 아직 없음 | 아직 없음 |
 
 ## 되돌리기
