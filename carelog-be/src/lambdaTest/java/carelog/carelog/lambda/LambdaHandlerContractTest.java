@@ -189,6 +189,14 @@ class LambdaHandlerContractTest {
     }
 
     @Test
+    void missingOrMalformedEventPathReturnsNotFound() throws Exception {
+        for (String eventJson : new String[] {"", "   ", "null", "{}", "{\"path\":123}", "{"}) {
+            JsonNode response = invoke(eventJson);
+            assertThat(response.get("statusCode").asInt()).as("event: %s", eventJson).isEqualTo(404);
+        }
+    }
+
+    @Test
     void prefixBoundaryAndInternalBypassVariantsAreClosed() throws Exception {
         // 접두사 경계: /api/v10 같은 글자만 겹치는 주소는 404로 닫는다(컨트롤러에 도달하지 않는다).
         String[] boundary = {"/api/v10/users/customers", "/api/v1x/users/customers", "/API/v1/users/customers"};

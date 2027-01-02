@@ -61,7 +61,8 @@ public class StreamLambdaHandler implements RequestStreamHandler {
 
     private static String pathOf(byte[] event) {
         try {
-            JsonNode path = MAPPER.readTree(event).get("path");
+            JsonNode root = MAPPER.readTree(event);
+            JsonNode path = root == null ? null : root.get("path");
             return path == null || !path.isTextual() ? null : path.asText();
         } catch (IOException e) {
             // 읽을 수 없는 이벤트는 주소를 판정할 수 없으므로 닫는다.
